@@ -11,6 +11,7 @@
     "start": "node server/server.js",
     "dev": "node --watch server/server.js",
     "build": "node scripts/prepare-public.js",
+    "postinstall": "node scripts/prepare-public.js",
     "test": "node --test tests/api.test.js",
     "seed": "node server/seed.js"
   },
