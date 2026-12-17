@@ -4,6 +4,9 @@
   "private": true,
   "description": "COMP3421 PolyU room booking web application",
   "main": "index.js",
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "start": "node server/server.js",
     "dev": "node --watch server/server.js",

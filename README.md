@@ -4,7 +4,7 @@ A responsive full-stack room booking application for COMP3421.
 
 ## Prerequisites
 
-- Node.js 18 or newer
+- Node.js 22.x
 - npm 9 or newer
 
 ## Install and run
