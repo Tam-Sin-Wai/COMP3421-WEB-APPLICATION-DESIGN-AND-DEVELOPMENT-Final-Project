@@ -1,0 +1,19 @@
+{
+  "name": "polyu-room-booking",
+  "version": "1.0.0",
+  "private": true,
+  "description": "COMP3421 PolyU room booking web application",
+  "main": "server/server.js",
+  "scripts": {
+    "start": "node server/server.js",
+    "dev": "node --watch server/server.js",
+    "test": "node --test tests/api.test.js",
+    "seed": "node server/seed.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.10.0",
+    "dotenv": "^18.0.10",
+    "express": "^4.21.2",
+    "pg": "^8.23.1"
+  }
+}

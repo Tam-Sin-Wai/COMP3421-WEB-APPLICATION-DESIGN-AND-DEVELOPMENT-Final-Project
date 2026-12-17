@@ -1,0 +1,465 @@
+const state = {
+  token: localStorage.getItem("roomToken") || "",
+  user: JSON.parse(localStorage.getItem("roomUser") || "null"),
+  rooms: [],
+  reservations: [],
+  statusFilter: "all",
+  authMode: "login"
+};
+
+async function api(path, options = {}) {
+  const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+  if (state.token) headers.Authorization = `Bearer ${state.token}`;
+  const response = await fetch(path, { ...options, headers });
+  const data = await response.json().catch(() => ({ error: "The server returned an invalid response." }));
+  if (!response.ok) throw new Error(data.error || "Request failed");
+  return data;
+}
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, char => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;"
+  })[char]);
+}
+
+function toast(message, type = "success") {
+  const item = document.createElement("div");
+  item.className = `toast ${type === "error" ? "error" : ""}`;
+  item.textContent = message;
+  document.getElementById("toast-region").append(item);
+  setTimeout(() => item.remove(), 4000);
+}
+
+function formatDate(dateString) {
+  return new Intl.DateTimeFormat("en-HK", { dateStyle: "medium" }).format(new Date(`${dateString}T12:00:00`));
+}
+
+function setRoute() {
+  const route = (location.hash.slice(1) || "home").split("/")[0];
+  if (["bookings", "profile"].includes(route) && !state.user) {
+    location.hash = "home";
+    openAuth("login");
+    return;
+  }
+  if (route === "admin" && (!state.user || state.user.role !== "admin")) {
+    location.hash = "home";
+    toast("Administrator access is required.", "error");
+    return;
+  }
+
+  document.querySelectorAll(".view").forEach(view => view.classList.remove("active"));
+  const view = document.getElementById(`view-${route}`);
+  if (!view) {
+    document.getElementById("view-home").classList.add("active");
+  } else {
+    view.classList.add("active");
+  }
+  document.querySelectorAll(".nav-links a").forEach(link => {
+    link.classList.toggle("active", link.dataset.route === route);
+  });
+  document.querySelector(".nav-links").classList.remove("open");
+  document.querySelector(".nav-toggle").setAttribute("aria-expanded", "false");
+  if (route === "search") loadRooms();
+  if (route === "bookings") loadBookings();
+  if (route === "profile") renderProfile();
+  if (route === "admin") loadAdmin();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function updateAuthUI() {
+  const button = document.getElementById("auth-button");
+  const adminLink = document.querySelector(".admin-link");
+  if (state.user) {
+    button.textContent = "Sign out";
+    adminLink.hidden = state.user.role !== "admin";
+  } else {
+    button.textContent = "Sign in";
+    adminLink.hidden = true;
+  }
+}
+
+async function loadRooms(query = {}) {
+  try {
+    const params = new URLSearchParams(query);
+    const data = await api(`/api/rooms${params.size ? `?${params}` : ""}`);
+    state.rooms = data.rooms;
+    renderRooms(data.rooms, "search-results");
+    if (!document.querySelector(".view.active").id.includes("search")) return;
+  } catch (error) {
+    toast(error.message, "error");
+  }
+}
+
+async function loadFeatured() {
+  try {
+    const data = await api("/api/rooms");
+    state.rooms = data.rooms;
+    renderRooms(data.rooms.slice(0, 3), "featured-rooms");
+  } catch (error) {
+    toast(error.message, "error");
+  }
+  try {
+    const data = await api("/api/rooms");
+    document.getElementById("stat-rooms").textContent = data.rooms.length;
+  } catch (_) {}
+}
+
+function renderRooms(rooms, containerId) {
+  const container = document.getElementById(containerId);
+  if (!rooms.length) {
+    container.innerHTML = '<div class="empty-state"><strong>No rooms match your search.</strong><p>Try another building or capacity.</p></div>';
+    return;
+  }
+  container.innerHTML = rooms.map(room => `
+    <article class="room-card">
+      <div class="room-image" aria-hidden="true">${escapeHtml(room.name.slice(0, 2))}</div>
+      <div class="room-content">
+        <h3>${escapeHtml(room.name)}</h3>
+        <div class="room-meta">${escapeHtml(room.building)} · ${escapeHtml(room.floor)}</div>
+        <p class="room-equipment">${escapeHtml(room.equipment || "Standard room equipment")}</p>
+        <div class="room-footer">
+          <span class="capacity">● Up to ${room.capacity} people</span>
+          <button class="button button-outline button-small" type="button" data-book-room="${room.id}">View & book</button>
+        </div>
+      </div>
+    </article>
+  `).join("");
+}
+
+function openAuth(mode = "login") {
+  state.authMode = mode;
+  document.getElementById("auth-dialog").showModal();
+  const register = mode === "register";
+  document.getElementById("auth-title").textContent = register ? "Create account" : "Sign in";
+  document.getElementById("auth-submit").textContent = register ? "Create account" : "Sign in";
+  document.getElementById("auth-switch-text").textContent = register ? "Already have an account?" : "New to Room Booking?";
+  document.getElementById("auth-switch").textContent = register ? "Sign in" : "Create account";
+  document.getElementById("register-name-field").hidden = !register;
+  document.getElementById("register-name").required = register;
+  document.getElementById("auth-password").autocomplete = register ? "new-password" : "current-password";
+  document.getElementById("auth-error").textContent = "";
+}
+
+async function openBooking(roomId) {
+  if (!state.user) {
+    openAuth("login");
+    toast("Sign in before making a reservation.");
+    return;
+  }
+  const room = state.rooms.find(item => item.id === Number(roomId));
+  if (!room) return;
+  document.getElementById("booking-room-id").value = room.id;
+  document.getElementById("booking-room-title").textContent = `${room.name} · ${room.building}`;
+  const today = new Date();
+  const dateInput = document.getElementById("booking-date");
+  dateInput.min = today.toISOString().slice(0, 10);
+  if (!dateInput.value || dateInput.value < dateInput.min) dateInput.value = dateInput.min;
+  document.getElementById("booking-attendees").max = room.capacity;
+  document.getElementById("booking-attendees").value = 1;
+  document.getElementById("booking-purpose").value = "";
+  document.getElementById("booking-error").textContent = "";
+  await loadAvailability(room.id, dateInput.value);
+  document.getElementById("booking-dialog").showModal();
+}
+
+async function loadAvailability(roomId, date) {
+  try {
+    const data = await api(`/api/rooms/${roomId}/availability?date=${encodeURIComponent(date)}`);
+    const start = document.getElementById("booking-start");
+    const end = document.getElementById("booking-end");
+    start.innerHTML = data.slots.map(slot =>
+      `<option value="${slot.start}" ${slot.available ? "" : "disabled"}>${slot.start}</option>`
+    ).join("");
+    end.innerHTML = data.slots.map(slot =>
+      `<option value="${slot.end}" ${slot.available ? "" : "disabled"}>${slot.end}</option>`
+    ).join("");
+    document.getElementById("slots-list").innerHTML = data.slots.map(slot => `
+      <button type="button" class="slot ${slot.available ? "available" : "unavailable"}"
+        data-slot-start="${slot.start}" data-slot-end="${slot.end}" ${slot.available ? "" : "disabled"}>
+        ${slot.start}–${slot.end}
+      </button>
+    `).join("");
+  } catch (error) {
+    document.getElementById("booking-error").textContent = error.message;
+  }
+}
+
+async function loadBookings() {
+  if (!state.user) return;
+  try {
+    const data = await api("/api/reservations");
+    state.reservations = data.reservations;
+    renderBookings();
+  } catch (error) {
+    toast(error.message, "error");
+  }
+}
+
+function renderBookings() {
+  let reservations = [...state.reservations];
+  if (state.statusFilter !== "all") {
+    reservations = reservations.filter(item => item.status === state.statusFilter);
+  }
+  const container = document.getElementById("booking-list");
+  if (!reservations.length) {
+    container.innerHTML = '<div class="empty-state"><strong>No bookings found.</strong><p>Choose a room to create your first reservation.</p></div>';
+    return;
+  }
+  container.innerHTML = reservations.map(item => {
+    const date = new Date(`${item.date}T12:00:00`);
+    const month = date.toLocaleDateString("en-HK", { month: "short" }).toUpperCase();
+    return `
+      <article class="booking-card">
+        <div class="booking-date"><span>${month}</span><strong>${date.getDate()}</strong></div>
+        <div>
+          <h3>${escapeHtml(item.room_name)} · ${escapeHtml(item.building)}</h3>
+          <p>${escapeHtml(formatDate(item.date))} · ${item.start_time}–${item.end_time}</p>
+          <p>${escapeHtml(item.purpose)} · ${item.attendees} attendee${item.attendees === 1 ? "" : "s"}</p>
+          <span class="status ${item.status === "cancelled" ? "cancelled" : ""}">${item.status}</span>
+        </div>
+        <div class="booking-actions">
+          ${item.status === "confirmed" ? `
+            <button class="button button-danger button-small" type="button" data-cancel-booking="${item.id}">Cancel</button>
+          ` : ""}
+        </div>
+      </article>
+    `;
+  }).join("");
+}
+
+function renderProfile() {
+  if (!state.user) return;
+  document.getElementById("profile-name").textContent = state.user.name;
+  document.getElementById("profile-email").textContent = state.user.email;
+  document.getElementById("profile-avatar").textContent = state.user.name.charAt(0).toUpperCase();
+  document.getElementById("profile-name-input").value = state.user.name;
+  document.getElementById("profile-email-input").value = state.user.email;
+}
+
+async function loadAdmin() {
+  if (!state.user || state.user.role !== "admin") return;
+  try {
+    const [stats, rooms] = await Promise.all([
+      api("/api/admin/stats"),
+      api("/api/admin/rooms")
+    ]);
+    document.getElementById("admin-stats").innerHTML = `
+      <article><span>${stats.rooms}</span><small>Active rooms</small></article>
+      <article><span>${stats.users}</span><small>Users</small></article>
+      <article><span>${stats.confirmed}</span><small>Confirmed bookings</small></article>
+    `;
+    document.getElementById("admin-room-list").innerHTML = rooms.rooms.map(room => `
+      <tr>
+        <td><strong>${escapeHtml(room.name)}</strong></td>
+        <td>${escapeHtml(room.building)}</td>
+        <td>${escapeHtml(room.floor)}</td>
+        <td>${room.capacity}</td>
+        <td><span class="status ${room.active ? "" : "cancelled"}">${room.active ? "Active" : "Inactive"}</span></td>
+        <td>
+          <button class="button button-outline button-small" type="button" data-edit-room="${room.id}">Edit</button>
+          ${room.active ? `<button class="button button-danger button-small" type="button" data-delete-room="${room.id}">Disable</button>` : ""}
+        </td>
+      </tr>
+    `).join("");
+  } catch (error) {
+    toast(error.message, "error");
+  }
+}
+
+document.addEventListener("click", async event => {
+  const bookButton = event.target.closest("[data-book-room]");
+  if (bookButton) openBooking(bookButton.dataset.bookRoom);
+
+  const cancelButton = event.target.closest("[data-cancel-booking]");
+  if (cancelButton) {
+    if (!confirm("Cancel this reservation?")) return;
+    try {
+      await api(`/api/reservations/${cancelButton.dataset.cancelBooking}`, { method: "DELETE" });
+      toast("Reservation cancelled.");
+      loadBookings();
+    } catch (error) {
+      toast(error.message, "error");
+    }
+  }
+
+  const slot = event.target.closest("[data-slot-start]");
+  if (slot && !slot.disabled) {
+    document.querySelectorAll(".slot").forEach(item => item.classList.remove("selected"));
+    slot.classList.add("selected");
+    document.getElementById("booking-start").value = slot.dataset.slotStart;
+    document.getElementById("booking-end").value = slot.dataset.slotEnd;
+  }
+
+  const editRoom = event.target.closest("[data-edit-room]");
+  if (editRoom) openRoomDialog(Number(editRoom.dataset.editRoom));
+  const deleteRoom = event.target.closest("[data-delete-room]");
+  if (deleteRoom) {
+    if (!confirm("Disable this room? Existing reservations remain in the system.")) return;
+    try {
+      await api(`/api/admin/rooms/${deleteRoom.dataset.deleteRoom}`, { method: "DELETE" });
+      toast("Room disabled.");
+      loadAdmin();
+    } catch (error) {
+      toast(error.message, "error");
+    }
+  }
+});
+
+document.getElementById("auth-button").addEventListener("click", async () => {
+  if (state.user) {
+    try {
+      await api("/api/auth/logout", { method: "POST" });
+    } catch (_) {}
+    state.user = null;
+    state.token = "";
+    localStorage.removeItem("roomToken");
+    localStorage.removeItem("roomUser");
+    updateAuthUI();
+    location.hash = "home";
+    toast("Signed out.");
+  } else {
+    openAuth("login");
+  }
+});
+
+document.getElementById("auth-switch").addEventListener("click", () => {
+  openAuth(state.authMode === "login" ? "register" : "login");
+});
+
+document.querySelectorAll(".dialog-close").forEach(button => {
+  button.addEventListener("click", () => button.closest("dialog").close());
+});
+
+document.getElementById("auth-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const register = state.authMode === "register";
+  const payload = {
+    email: document.getElementById("auth-email").value.trim(),
+    password: document.getElementById("auth-password").value
+  };
+  if (register) payload.name = document.getElementById("register-name").value.trim();
+  try {
+    const data = await api(register ? "/api/auth/register" : "/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    });
+    state.token = data.token;
+    state.user = data.user;
+    localStorage.setItem("roomToken", state.token);
+    localStorage.setItem("roomUser", JSON.stringify(state.user));
+    updateAuthUI();
+    document.getElementById("auth-dialog").close();
+    toast(register ? "Account created." : "Welcome back.");
+    if (location.hash === "#profile" || location.hash === "#bookings") setRoute();
+  } catch (error) {
+    document.getElementById("auth-error").textContent = error.message;
+  }
+});
+
+document.getElementById("booking-date").addEventListener("change", event => {
+  loadAvailability(document.getElementById("booking-room-id").value, event.target.value);
+});
+
+document.getElementById("booking-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const payload = {
+    roomId: Number(document.getElementById("booking-room-id").value),
+    date: document.getElementById("booking-date").value,
+    startTime: document.getElementById("booking-start").value,
+    endTime: document.getElementById("booking-end").value,
+    attendees: Number(document.getElementById("booking-attendees").value),
+    purpose: document.getElementById("booking-purpose").value
+  };
+  try {
+    await api("/api/reservations", { method: "POST", body: JSON.stringify(payload) });
+    document.getElementById("booking-dialog").close();
+    toast("Room booked successfully.");
+    location.hash = "bookings";
+  } catch (error) {
+    document.getElementById("booking-error").textContent = error.message;
+  }
+});
+
+document.getElementById("search-button").addEventListener("click", () => {
+  const query = {};
+  const search = document.getElementById("room-search").value.trim();
+  const capacity = document.getElementById("capacity-filter").value;
+  if (search) query.search = search;
+  if (capacity) query.capacity = capacity;
+  loadRooms(query);
+});
+
+document.getElementById("room-search").addEventListener("keydown", event => {
+  if (event.key === "Enter") document.getElementById("search-button").click();
+});
+
+document.querySelectorAll(".filter-tabs button").forEach(button => {
+  button.addEventListener("click", () => {
+    document.querySelectorAll(".filter-tabs button").forEach(item => item.classList.remove("active"));
+    button.classList.add("active");
+    state.statusFilter = button.dataset.status;
+    renderBookings();
+  });
+});
+
+document.querySelector(".nav-toggle").addEventListener("click", event => {
+  const nav = document.querySelector(".nav-links");
+  nav.classList.toggle("open");
+  event.currentTarget.setAttribute("aria-expanded", String(nav.classList.contains("open")));
+});
+
+document.getElementById("add-room-button").addEventListener("click", () => openRoomDialog());
+
+async function openRoomDialog(roomId) {
+  document.getElementById("room-edit-id").value = roomId || "";
+  document.getElementById("room-dialog-title").textContent = roomId ? "Edit room" : "Add room";
+  document.getElementById("room-error").textContent = "";
+  if (roomId) {
+    try {
+      const data = await api("/api/admin/rooms");
+      const room = data.rooms.find(item => item.id === roomId);
+      if (!room) throw new Error("Room not found.");
+      document.getElementById("room-name").value = room.name;
+      document.getElementById("room-building").value = room.building;
+      document.getElementById("room-floor").value = room.floor;
+      document.getElementById("room-capacity").value = room.capacity;
+      document.getElementById("room-equipment").value = room.equipment;
+      document.getElementById("room-description").value = room.description;
+    } catch (error) {
+      toast(error.message, "error");
+      return;
+    }
+  } else {
+    document.getElementById("room-form").reset();
+  }
+  document.getElementById("room-dialog").showModal();
+}
+
+document.getElementById("room-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const roomId = document.getElementById("room-edit-id").value;
+  const payload = {
+    name: document.getElementById("room-name").value,
+    building: document.getElementById("room-building").value,
+    floor: document.getElementById("room-floor").value,
+    capacity: Number(document.getElementById("room-capacity").value),
+    equipment: document.getElementById("room-equipment").value,
+    description: document.getElementById("room-description").value
+  };
+  try {
+    await api(roomId ? `/api/admin/rooms/${roomId}` : "/api/admin/rooms", {
+      method: roomId ? "PATCH" : "POST",
+      body: JSON.stringify(payload)
+    });
+    document.getElementById("room-dialog").close();
+    toast(roomId ? "Room updated." : "Room created.");
+    loadAdmin();
+  } catch (error) {
+    document.getElementById("room-error").textContent = error.message;
+  }
+});
+
+window.addEventListener("hashchange", setRoute);
+updateAuthUI();
+loadFeatured();
+setRoute();
