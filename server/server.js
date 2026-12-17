@@ -5,11 +5,14 @@ const { db, initializeDatabase } = require("./database");
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
-const sessions = new Map();
+const staticDirectory = process.env.VERCEL
+  ? path.join(__dirname, "..", "public")
+  : path.join(__dirname, "..", "client");
+let databaseReady;
 
 app.use(express.json({ limit: "100kb" }));
 app.use(express.urlencoded({ extended: false }));
-app.use(express.static(path.join(__dirname, "..", "client")));
+app.use(express.static(staticDirectory));
 
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString("hex");
@@ -26,17 +29,43 @@ function verifyPassword(password, stored) {
   return saved.length === candidate.length && crypto.timingSafeEqual(candidate, saved);
 }
 
-function getUser(req) {
+function getToken(req) {
   const header = req.headers.authorization || "";
-  const token = header.startsWith("Bearer ") ? header.slice(7) : "";
-  return sessions.get(token) || null;
+  return header.startsWith("Bearer ") ? header.slice(7) : "";
+}
+
+function hashToken(token) {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
+
+async function getUser(req) {
+  const token = getToken(req);
+  if (!token) return null;
+  return db.get(`
+    SELECT u.id,u.name,u.email,u.role
+    FROM auth_sessions s JOIN users u ON u.id=s.user_id
+    WHERE s.token_hash=? AND s.expires_at > ?
+  `, [hashToken(token), new Date().toISOString()]);
+}
+
+async function createSession(user, executor = db) {
+  const token = crypto.randomBytes(32).toString("hex");
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  await executor.run("DELETE FROM auth_sessions WHERE expires_at <= ?", [now.toISOString()]);
+  await executor.run(
+    "INSERT INTO auth_sessions (token_hash,user_id,expires_at) VALUES (?,?,?)",
+    [hashToken(token), user.id, expiresAt]
+  );
+  return token;
 }
 
 function requireAuth(req, res, next) {
-  const user = getUser(req);
-  if (!user) return res.status(401).json({ error: "Please sign in to continue." });
-  req.user = user;
-  next();
+  getUser(req).then(user => {
+    if (!user) return res.status(401).json({ error: "Please sign in to continue." });
+    req.user = user;
+    next();
+  }).catch(next);
 }
 
 function requireAdmin(req, res, next) {
@@ -49,6 +78,28 @@ function requireAdmin(req, res, next) {
 function asyncRoute(handler) {
   return (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
 }
+
+function ensureDatabaseReady() {
+  if (!databaseReady) {
+    databaseReady = (async () => {
+      if (process.env.NODE_ENV === "production" && !db.isPostgres) {
+        throw new Error("DATABASE_URL must be set to persistent PostgreSQL in production.");
+      }
+      await initializeDatabase();
+      const userCount = await db.get("SELECT COUNT(*) AS count FROM users");
+      if (Number(userCount.count) === 0) await require("./seed")();
+    })().catch(error => {
+      databaseReady = null;
+      throw error;
+    });
+  }
+  return databaseReady;
+}
+
+app.use(asyncRoute(async (req, res, next) => {
+  await ensureDatabaseReady();
+  next();
+}));
 
 function parseTime(value) {
   if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value || "")) return null;
@@ -88,15 +139,17 @@ app.post("/api/auth/register", asyncRoute(async (req, res) => {
   if (name.length < 2) return res.status(400).json({ error: "Name must be at least 2 characters." });
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: "Enter a valid email address." });
   if (password.length < 8) return res.status(400).json({ error: "Password must be at least 8 characters." });
+  const passwordHash = hashPassword(password);
   try {
-    const inserted = await db.get(
-      "INSERT INTO users (name,email,password_hash,role) VALUES (?,?,?,?) RETURNING id",
-      [name, email, hashPassword(password), "student"]
-    );
-    const user = await db.get("SELECT id,name,email,role FROM users WHERE id=?", [inserted.id]);
-    const token = crypto.randomBytes(32).toString("hex");
-    sessions.set(token, user);
-    return res.status(201).json({ token, user });
+    const result = await db.transaction(async tx => {
+      const inserted = await tx.get(
+        "INSERT INTO users (name,email,password_hash,role) VALUES (?,?,?,?) RETURNING id",
+        [name, email, passwordHash, "student"]
+      );
+      const user = await tx.get("SELECT id,name,email,role FROM users WHERE id=?", [inserted.id]);
+      return { user, token: await createSession(user, tx) };
+    });
+    return res.status(201).json(result);
   } catch (error) {
     if (isUniqueViolation(error)) return res.status(409).json({ error: "An account already exists for this email." });
     throw error;
@@ -110,17 +163,15 @@ app.post("/api/auth/login", asyncRoute(async (req, res) => {
   if (!user || !verifyPassword(password, user.password_hash)) {
     return res.status(401).json({ error: "Incorrect email or password." });
   }
-  const token = crypto.randomBytes(32).toString("hex");
   const safeUser = { id: user.id, name: user.name, email: user.email, role: user.role };
-  sessions.set(token, safeUser);
+  const token = await createSession(safeUser);
   res.json({ token, user: safeUser });
 }));
 
-app.post("/api/auth/logout", requireAuth, (req, res) => {
-  const token = (req.headers.authorization || "").slice(7);
-  sessions.delete(token);
+app.post("/api/auth/logout", requireAuth, asyncRoute(async (req, res) => {
+  await db.run("DELETE FROM auth_sessions WHERE token_hash=?", [hashToken(getToken(req))]);
   res.json({ ok: true });
-});
+}));
 
 app.get("/api/auth/me", requireAuth, (req, res) => res.json({ user: req.user }));
 
@@ -353,7 +404,7 @@ app.get("/api/admin/users", requireAuth, requireAdmin, asyncRoute(async (req, re
 }));
 
 app.use("/api", (req, res) => res.status(404).json({ error: "API endpoint not found." }));
-app.get("*", (req, res) => res.sendFile(path.join(__dirname, "..", "client", "index.html")));
+app.get("*", (req, res) => res.sendFile(path.join(staticDirectory, "index.html")));
 app.use((error, req, res, next) => {
   console.error("API request failed:", error);
   if (res.headersSent) return next(error);
@@ -361,9 +412,7 @@ app.use((error, req, res, next) => {
 });
 
 async function start() {
-  await initializeDatabase();
-  const userCount = await db.get("SELECT COUNT(*) AS count FROM users");
-  if (Number(userCount.count) === 0) await require("./seed")();
+  await ensureDatabaseReady();
   return app.listen(PORT, () => {
     console.log(`Room booking app running at http://localhost:${PORT}`);
   });

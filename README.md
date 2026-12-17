@@ -48,6 +48,7 @@ Do not commit `.env`.
 - Create and cancel reservations
 - Server-side conflict checks
 - Persistent database records (SQLite locally; PostgreSQL when `DATABASE_URL` is set)
+- Database-backed login sessions that work across serverless instances and expire after seven days
 - Administrator room create, edit and disable flows
 - Responsive desktop and mobile interface
 - Booking confirmation records are added to the mail log; sending real email is not configured
@@ -76,21 +77,27 @@ The automated tests start an isolated server and SQLite database, then verify lo
 
 ```text
 client/       Responsive HTML, CSS and JavaScript
+public/       Generated static assets for Vercel (created by npm run build)
 server/       Express API and SQLite/PostgreSQL adapters
 database/     SQLite and PostgreSQL schemas and seed data
 tests/        Automated API tests
 ```
 
-## Deploy to Render
+## Deploy to Vercel with Supabase
 
-The included `render.yaml` configures a **free** Render web service. Render's free filesystem is temporary, so the deployed app must use Supabase PostgreSQL rather than its local SQLite database. Free service instances can sleep when idle, and free database providers may have usage or inactivity limits.
+Vercel Hobby is a free plan for personal, non-commercial projects. This project uses Vercel for the Express app and static site, with Supabase PostgreSQL for persistent data. See [Vercel's Hobby plan](https://vercel.com/docs/plans/hobby) and [Express deployment guide](https://vercel.com/docs/frameworks/backend/express). Check the providers' current plan limits before relying on the deployment. If a signup or upgrade flow asks for payment details, stop there; do not enter card information.
 
-1. Create a Supabase project on its free plan and wait for its database to become available.
-2. In Supabase, open **Connect** and copy the **Session pooler** connection URI. Use the IPv4-compatible pooler URI and ensure it requires SSL. Do not put the database password in GitHub or this repository.
-3. In Render, create a **Blueprint** from this GitHub repository. Render reads `render.yaml` and asks for `DATABASE_URL`, `INITIAL_ADMIN_PASSWORD`, and `INITIAL_STUDENT_PASSWORD`.
-4. Enter the Supabase URI and strong, unique initial passwords in Render's environment prompt, then deploy. The server creates the schema and seed records on first start.
-5. Add the final public URL here after deployment.
+1. Create a Supabase project on its free plan and wait for the database to be ready.
+2. In Supabase, open **Connect** and copy the **Session pooler** connection URI. Use the IPv4-compatible pooler URI and ensure it requires SSL.
+3. In Vercel, import this GitHub repository. Keep the framework preset as **Other** and use `npm run build` as the build command.
+4. Add these environment variables to the Vercel project for Production:
+   - `DATABASE_URL`: the Supabase Session pooler URI
+   - `INITIAL_ADMIN_PASSWORD`: a strong, unique initial administrator password
+   - `INITIAL_STUDENT_PASSWORD`: a strong, unique initial student password
+   - `NODE_ENV`: `production`
+5. Deploy. The database schema and seed accounts are created on the first API request. Vercel serves the files generated in `public/`; login sessions are stored in Supabase, so they work across serverless instances.
+6. Add the deployed public URL here after deployment.
 
-This app keeps login tokens in server memory, so users need to sign in again after a restart or redeploy. The current mail log records confirmations but does not send actual email. Supabase free projects and Render free services can pause or sleep under their respective free-tier policies; verify the current provider limits before relying on the demo.
+Never put database credentials or production passwords in GitHub or this repository. Vercel Hobby is intended for personal, non-commercial use; a course project should stay within that plan's terms. The mail log records booking confirmations but does not send actual email.
 
 For local development, the demo passwords in the table above remain the defaults. Production seed passwords come from the environment variables and are only applied when the database is first created.

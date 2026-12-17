@@ -6,6 +6,7 @@ const path = require("path");
 const { postgresSql } = require("../server/sql");
 
 const testDb = path.join(process.cwd(), "database", "test.db");
+const sessionTestDb = path.join(process.cwd(), "database", "session-test.db");
 const baseUrl = "http://127.0.0.1:3011";
 
 test("PostgreSQL placeholders are translated to numbered parameters", () => {
@@ -15,10 +16,10 @@ test("PostgreSQL placeholders are translated to numbered parameters", () => {
   );
 });
 
-async function waitForServer() {
+async function waitForServer(url) {
   for (let i = 0; i < 40; i++) {
     try {
-      const response = await fetch(`${baseUrl}/api/rooms`);
+      const response = await fetch(`${url}/api/rooms`);
       if (response.ok) return;
     } catch (_) {}
     await new Promise(resolve => setTimeout(resolve, 100));
@@ -26,21 +27,38 @@ async function waitForServer() {
   throw new Error("Test server did not start");
 }
 
-test("API login, rooms and conflict checks", async t => {
-  fs.rmSync(testDb, { force: true });
-  fs.rmSync(`${testDb}-shm`, { force: true });
-  fs.rmSync(`${testDb}-wal`, { force: true });
-
-  const child = spawn(process.execPath, ["server/server.js"], {
+function startTestServer(port, dbPath) {
+  return spawn(process.execPath, ["server/server.js"], {
     cwd: process.cwd(),
-    env: { ...process.env, PORT: "3011", DB_PATH: "./database/test.db", DATABASE_URL: "" },
+    env: { ...process.env, PORT: String(port), DB_PATH: dbPath, DATABASE_URL: "" },
     stdio: "ignore"
   });
-  t.after(() => {
-    if (child.pid) process.kill(child.pid);
+}
+
+function stopTestServer(child) {
+  if (!child || child.exitCode !== null) return Promise.resolve();
+  return new Promise(resolve => {
+    child.once("exit", resolve);
+    child.kill();
+  });
+}
+
+function removeTestDatabase(dbPath) {
+  for (const suffix of ["", "-shm", "-wal"]) {
+    fs.rmSync(`${dbPath}${suffix}`, { force: true });
+  }
+}
+
+test("API login, rooms and conflict checks", async t => {
+  removeTestDatabase(testDb);
+
+  const child = startTestServer(3011, "./database/test.db");
+  t.after(async () => {
+    await stopTestServer(child);
+    removeTestDatabase(testDb);
   });
 
-  await waitForServer();
+  await waitForServer(baseUrl);
 
   const loginResponse = await fetch(`${baseUrl}/api/auth/login`, {
     method: "POST",
@@ -149,4 +167,42 @@ test("API login, rooms and conflict checks", async t => {
     headers: { Authorization: `Bearer ${admin.token}` }
   });
   assert.equal(disableRoom.status, 200);
+});
+
+test("login sessions survive a restart and logout revokes them", async t => {
+  removeTestDatabase(sessionTestDb);
+  const url = "http://127.0.0.1:3012";
+  let child = startTestServer(3012, "./database/session-test.db");
+  t.after(async () => {
+    await stopTestServer(child);
+    removeTestDatabase(sessionTestDb);
+  });
+  await waitForServer(url);
+
+  const loginResponse = await fetch(`${url}/api/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: "student@connect.polyu.hk", password: "student123" })
+  });
+  assert.equal(loginResponse.status, 200);
+  const { token } = await loginResponse.json();
+
+  await stopTestServer(child);
+  child = startTestServer(3012, "./database/session-test.db");
+  await waitForServer(url);
+
+  const meResponse = await fetch(`${url}/api/auth/me`, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  assert.equal(meResponse.status, 200);
+
+  const logoutResponse = await fetch(`${url}/api/auth/logout`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  assert.equal(logoutResponse.status, 200);
+  const revokedResponse = await fetch(`${url}/api/auth/me`, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  assert.equal(revokedResponse.status, 401);
 });

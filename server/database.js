@@ -13,7 +13,7 @@ if (isPostgres) {
   types.setTypeParser(20, value => Number(value));
   pool = new Pool({
     connectionString: process.env.DATABASE_URL,
-    max: 5
+    max: process.env.VERCEL ? 1 : 5
   });
 } else {
   const Database = require("better-sqlite3");
@@ -143,6 +143,13 @@ async function initializeDatabase() {
       equipment TEXT NOT NULL DEFAULT '',
       description TEXT NOT NULL DEFAULT '',
       active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1))
+    );
+
+    CREATE TABLE IF NOT EXISTS auth_sessions (
+      token_hash TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL,
+      expires_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     );
 
     CREATE TABLE IF NOT EXISTS reservations (
