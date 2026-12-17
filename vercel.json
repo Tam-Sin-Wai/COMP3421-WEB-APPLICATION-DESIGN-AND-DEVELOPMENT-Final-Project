@@ -1,7 +1,0 @@
-{
-  "functions": {
-    "index.js": {
-      "includeFiles": "{database/schema.postgres.sql,public/**}"
-    }
-  }
-}

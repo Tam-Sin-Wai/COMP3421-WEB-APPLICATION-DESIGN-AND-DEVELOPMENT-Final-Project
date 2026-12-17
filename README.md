@@ -89,7 +89,7 @@ Vercel Hobby is a free plan for personal, non-commercial projects. This project 
 
 1. Create a Supabase project on its free plan and wait for the database to be ready.
 2. In Supabase, open **Connect** and copy the **Session pooler** connection URI. Use the IPv4-compatible pooler URI and ensure it requires SSL.
-3. In Vercel, import this GitHub repository. Keep the framework preset as **Other** and use `npm run build` as the build command.
+3. In Vercel, import this GitHub repository and let Vercel detect Express (choose the **Express** framework preset if prompted). Set the build command to `npm run build`; leave the output directory unset.
 4. Add these environment variables to the Vercel project for Production:
    - `DATABASE_URL`: the Supabase Session pooler URI
    - `INITIAL_ADMIN_PASSWORD`: a strong, unique initial administrator password
