@@ -3,6 +3,7 @@ const state = {
   user: JSON.parse(localStorage.getItem("roomUser") || "null"),
   rooms: [],
   reservations: [],
+  pendingBookingRoomId: null,
   statusFilter: "all",
   authMode: "login"
 };
@@ -32,6 +33,13 @@ function toast(message, type = "success") {
 
 function formatDate(dateString) {
   return new Intl.DateTimeFormat("en-HK", { dateStyle: "medium" }).format(new Date(`${dateString}T12:00:00`));
+}
+
+function localDateString(date = new Date()) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
 }
 
 function setRoute() {
@@ -140,8 +148,9 @@ function openAuth(mode = "login") {
   document.getElementById("auth-error").textContent = "";
 }
 
-async function openBooking(roomId) {
+async function openBooking(roomId, bookingDate = localDateString()) {
   if (!state.user) {
+    state.pendingBookingRoomId = Number(roomId);
     openAuth("login");
     toast("Sign in before making a reservation.");
     return;
@@ -152,14 +161,35 @@ async function openBooking(roomId) {
   document.getElementById("booking-room-title").textContent = `${room.name} · ${room.building}`;
   const today = new Date();
   const dateInput = document.getElementById("booking-date");
-  dateInput.min = today.toISOString().slice(0, 10);
-  if (!dateInput.value || dateInput.value < dateInput.min) dateInput.value = dateInput.min;
+  dateInput.min = localDateString(today);
+  dateInput.value = bookingDate < dateInput.min ? dateInput.min : bookingDate;
   document.getElementById("booking-attendees").max = room.capacity;
   document.getElementById("booking-attendees").value = 1;
   document.getElementById("booking-purpose").value = "";
   document.getElementById("booking-error").textContent = "";
   await loadAvailability(room.id, dateInput.value);
   document.getElementById("booking-dialog").showModal();
+}
+
+async function openNextAvailableBooking() {
+  const date = localDateString();
+  if (!state.rooms.length) {
+    state.rooms = (await api("/api/rooms")).rooms;
+  }
+  const libraryRooms = state.rooms.filter(room => room.building === "Pao Yue-kong Library");
+  let nextAvailable = null;
+  for (const room of libraryRooms) {
+    const data = await api(`/api/rooms/${room.id}/availability?date=${encodeURIComponent(date)}`);
+    const slot = data.slots.find(item => item.available);
+    if (slot && (!nextAvailable || slot.start < nextAvailable.start)) {
+      nextAvailable = { room, start: slot.start };
+    }
+  }
+  if (!nextAvailable) {
+    toast("No Pao Yue-kong Library rooms are available today.", "error");
+    return;
+  }
+  await openBooking(nextAvailable.room.id, date);
 }
 
 async function loadAvailability(roomId, date) {
@@ -267,6 +297,19 @@ async function loadAdmin() {
 }
 
 document.addEventListener("click", async event => {
+  const nextAvailableButton = event.target.closest("#next-available-card");
+  if (nextAvailableButton) {
+    nextAvailableButton.disabled = true;
+    try {
+      await openNextAvailableBooking();
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      nextAvailableButton.disabled = false;
+    }
+    return;
+  }
+
   const bookButton = event.target.closest("[data-book-room]");
   if (bookButton) openBooking(bookButton.dataset.bookRoom);
 
@@ -350,6 +393,9 @@ document.getElementById("auth-form").addEventListener("submit", async event => {
     updateAuthUI();
     document.getElementById("auth-dialog").close();
     toast(register ? "Account created." : "Welcome back.");
+    const pendingBookingRoomId = state.pendingBookingRoomId;
+    state.pendingBookingRoomId = null;
+    if (pendingBookingRoomId !== null) await openBooking(pendingBookingRoomId);
     if (location.hash === "#profile" || location.hash === "#bookings") setRoute();
   } catch (error) {
     document.getElementById("auth-error").textContent = error.message;
