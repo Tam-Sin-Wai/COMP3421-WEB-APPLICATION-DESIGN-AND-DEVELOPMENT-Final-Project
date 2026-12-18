@@ -2,6 +2,7 @@ const express = require("express");
 const crypto = require("crypto");
 const path = require("path");
 const { db, initializeDatabase, supabase } = require("./database");
+const { findNextBookableSlots, getHongKongDateTime, isBookableStartInFuture } = require("./availability");
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -155,6 +156,38 @@ function validDate(value) {
   return date.getFullYear() === year && date.getMonth() + 1 === month && date.getDate() === day;
 }
 
+async function addNextBookableSlots(rooms, now = new Date()) {
+  if (!rooms.length) return rooms;
+  const today = getHongKongDateTime(now).date;
+  let reservations;
+  if (db.isSupabase) {
+    reservations = [];
+    const roomIds = rooms.map(room => room.id);
+    const pageSize = 1000;
+    for (let offset = 0; ; offset += pageSize) {
+      const page = await supabaseQuery(
+        supabase.from("reservations")
+          .select("room_id,date,start_time,end_time")
+          .in("room_id", roomIds)
+          .eq("status", "confirmed")
+          .gte("date", today)
+          .order("date")
+          .order("start_time")
+          .range(offset, offset + pageSize - 1)
+      );
+      reservations.push(...page);
+      if (page.length < pageSize) break;
+    }
+  } else {
+    reservations = await db.all(`
+      SELECT room_id,date,start_time,end_time
+      FROM reservations
+      WHERE status='confirmed' AND date >= ?
+      ORDER BY date,start_time`, [today]);
+  }
+  return findNextBookableSlots(rooms, reservations, now);
+}
+
 async function findConflict(executor, roomId, date, startTime, endTime, excludeId = null) {
   let sql = `
     SELECT id FROM reservations
@@ -256,7 +289,7 @@ app.get("/api/rooms", asyncRoute(async (req, res) => {
     if (Number.isInteger(capacity) && capacity > 0) {
       rooms = rooms.filter(room => room.capacity >= capacity);
     }
-    return res.json({ rooms });
+    return res.json({ rooms: await addNextBookableSlots(rooms) });
   }
   let sql = "SELECT * FROM rooms WHERE active=1";
   const params = [];
@@ -269,7 +302,8 @@ app.get("/api/rooms", asyncRoute(async (req, res) => {
     params.push(capacity);
   }
   sql += " ORDER BY building,name";
-  res.json({ rooms: await db.all(sql, params) });
+  const rooms = await db.all(sql, params);
+  res.json({ rooms: await addNextBookableSlots(rooms) });
 }));
 
 app.get("/api/rooms/:id/availability", asyncRoute(async (req, res) => {
@@ -277,6 +311,7 @@ app.get("/api/rooms/:id/availability", asyncRoute(async (req, res) => {
   const date = String(req.query.date || "");
   if (!validDate(date)) return res.status(400).json({ error: "Choose a valid date." });
   if (db.isSupabase) {
+    const now = new Date();
     const room = await supabaseQuery(
       supabase.from("rooms").select("*").eq("id", roomId).eq("active", 1).maybeSingle()
     );
@@ -294,7 +329,12 @@ app.get("/api/rooms/:id/availability", asyncRoute(async (req, res) => {
       const start = `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
       const endMinutes = minutes + 60;
       const end = `${String(Math.floor(endMinutes / 60)).padStart(2, "0")}:${String(endMinutes % 60).padStart(2, "0")}`;
-      slots.push({ start, end, available: !occupied.some(item => item.start_time < end && item.end_time > start) });
+      slots.push({
+        start,
+        end,
+        available: isBookableStartInFuture(date, start, now) &&
+          !occupied.some(item => item.start_time < end && item.end_time > start)
+      });
     }
     return res.json({ room, slots, occupied });
   }
@@ -305,11 +345,13 @@ app.get("/api/rooms/:id/availability", asyncRoute(async (req, res) => {
     [roomId, date]
   );
   const slots = [];
+  const now = new Date();
   for (let minutes = 9 * 60; minutes <= 21 * 60 - 60; minutes += 60) {
     const start = `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
     const endMinutes = minutes + 60;
     const end = `${String(Math.floor(endMinutes / 60)).padStart(2, "0")}:${String(endMinutes % 60).padStart(2, "0")}`;
-    const available = !occupied.some(item => item.start_time < end && item.end_time > start);
+    const available = isBookableStartInFuture(date, start, now) &&
+      !occupied.some(item => item.start_time < end && item.end_time > start);
     slots.push({ start, end, available });
   }
   res.json({ room, slots, occupied });
@@ -324,7 +366,9 @@ app.post("/api/reservations", requireAuth, asyncRoute(async (req, res) => {
   const attendees = Number(req.body.attendees);
 
   if (!validDate(date)) return res.status(400).json({ error: "Choose a valid date." });
-  if (date < new Date().toISOString().slice(0, 10)) {
+  const now = new Date();
+  const today = getHongKongDateTime(now).date;
+  if (date < today) {
     return res.status(400).json({ error: "Bookings must start from today." });
   }
   const startMinutes = parseTime(startTime);
@@ -334,6 +378,9 @@ app.post("/api/reservations", requireAuth, asyncRoute(async (req, res) => {
   }
   if (startMinutes < 540 || endMinutes > 1260) {
     return res.status(400).json({ error: "Bookings are available from 09:00 to 21:00." });
+  }
+  if (date === today && !isBookableStartInFuture(date, startTime, now)) {
+    return res.status(400).json({ error: "Choose a start time that has not passed." });
   }
   if (purpose.length < 3) return res.status(400).json({ error: "Purpose must be at least 3 characters." });
   if (!Number.isInteger(attendees) || attendees < 1) {

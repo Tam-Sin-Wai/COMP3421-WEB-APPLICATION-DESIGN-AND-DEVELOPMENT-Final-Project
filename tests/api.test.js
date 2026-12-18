@@ -5,6 +5,7 @@ const fs = require("fs");
 const http = require("http");
 const path = require("path");
 const Database = require("better-sqlite3");
+const { findNextBookableSlots, isBookableStartInFuture } = require("../server/availability");
 const { postgresSql } = require("../server/sql");
 
 const testDb = path.join(process.cwd(), "database", "test.db");
@@ -17,6 +18,25 @@ test("PostgreSQL placeholders are translated to numbered parameters", () => {
     postgresSql("SELECT * FROM rooms WHERE id=? AND active=?"),
     "SELECT * FROM rooms WHERE id=$1 AND active=$2"
   );
+});
+
+test("next bookable slots use Hong Kong time and skip occupied hours", () => {
+  const rooms = [{ id: 1 }, { id: 2 }, { id: 3 }];
+  const reservations = [
+    { room_id: 1, date: "2026-12-18", start_time: "11:00", end_time: "12:00" },
+    { room_id: 1, date: "2026-12-18", start_time: "12:00", end_time: "13:00" },
+    { room_id: 3, date: "2026-12-18", start_time: "09:00", end_time: "21:00" }
+  ];
+  const now = new Date("2026-12-18T02:30:45.000Z");
+  const next = findNextBookableSlots(rooms, reservations, now);
+
+  assert.deepEqual(next.map(room => room.next_bookable), [
+    { date: "2026-12-18", start_time: "13:00", end_time: "14:00" },
+    { date: "2026-12-18", start_time: "11:00", end_time: "12:00" },
+    { date: "2026-12-19", start_time: "09:00", end_time: "10:00" }
+  ]);
+  assert.equal(isBookableStartInFuture("2026-12-18", "10:00", now), false);
+  assert.equal(isBookableStartInFuture("2026-12-18", "11:00", now), true);
 });
 
 async function waitForServer(url) {
@@ -90,6 +110,7 @@ test("API login, rooms and conflict checks", async t => {
   assert.ok(rooms.rooms.some(room => room.name === "AG206" && room.capacity === 100));
   assert.equal(rooms.rooms.filter(room => room.name === "TU201").length, 1);
   assert.equal(rooms.rooms.find(room => room.name === "TU201").capacity, 204);
+  assert.match(rooms.rooms.find(room => room.name === "AG206").next_bookable.start_time, /^\d{2}:\d{2}$/);
 
   const tomorrow = new Date();
   tomorrow.setDate(tomorrow.getDate() + 1);

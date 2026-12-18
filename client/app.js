@@ -35,6 +35,30 @@ function formatDate(dateString) {
   return new Intl.DateTimeFormat("en-HK", { dateStyle: "medium" }).format(new Date(`${dateString}T12:00:00`));
 }
 
+function hongKongDateString(date = new Date()) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Hong_Kong",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).formatToParts(date).map(part => [part.type, part.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+function formatNextBookable(slot) {
+  if (!slot) return "No upcoming slot";
+  const today = hongKongDateString();
+  const tomorrowDate = new Date(`${today}T00:00:00.000Z`);
+  tomorrowDate.setUTCDate(tomorrowDate.getUTCDate() + 1);
+  const tomorrow = tomorrowDate.toISOString().slice(0, 10);
+  const dateLabel = slot.date === today
+    ? "Today"
+    : slot.date === tomorrow
+      ? "Tomorrow"
+      : formatDate(slot.date);
+  return `${dateLabel} · ${slot.start_time}–${slot.end_time}`;
+}
+
 function localDateString(date = new Date()) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -77,12 +101,17 @@ function setRoute() {
 function updateAuthUI() {
   const button = document.getElementById("auth-button");
   const adminLink = document.querySelector(".admin-link");
+  const welcomeMessage = document.getElementById("welcome-message");
   if (state.user) {
     button.textContent = "Sign out";
     adminLink.hidden = state.user.role !== "admin";
+    welcomeMessage.textContent = `Welcome back "${state.user.name}"!`;
+    welcomeMessage.hidden = false;
   } else {
     button.textContent = "Sign in";
     adminLink.hidden = true;
+    welcomeMessage.textContent = "";
+    welcomeMessage.hidden = true;
   }
 }
 
@@ -103,13 +132,10 @@ async function loadFeatured() {
     const data = await api("/api/rooms");
     state.rooms = data.rooms;
     renderRooms(data.rooms.slice(0, 3), "featured-rooms");
+    document.getElementById("stat-rooms").textContent = data.rooms.length;
   } catch (error) {
     toast(error.message, "error");
   }
-  try {
-    const data = await api("/api/rooms");
-    document.getElementById("stat-rooms").textContent = data.rooms.length;
-  } catch (_) {}
 }
 
 function renderRooms(rooms, containerId) {
@@ -123,7 +149,7 @@ function renderRooms(rooms, containerId) {
       <div class="room-image" aria-hidden="true">${escapeHtml(room.name.slice(0, 2))}</div>
       <div class="room-content">
         <h3>${escapeHtml(room.name)}</h3>
-        <div class="room-meta">${escapeHtml(room.building)} · ${escapeHtml(room.floor)}</div>
+        <div class="room-meta"><span>Next bookable</span><strong>${escapeHtml(formatNextBookable(room.next_bookable))}</strong></div>
         <p class="room-equipment">${escapeHtml(room.equipment || "Standard room equipment")}</p>
         <div class="room-footer">
           <span class="capacity">● Up to ${room.capacity} people</span>
@@ -158,7 +184,7 @@ async function openBooking(roomId, bookingDate = localDateString()) {
   const room = state.rooms.find(item => item.id === Number(roomId));
   if (!room) return;
   document.getElementById("booking-room-id").value = room.id;
-  document.getElementById("booking-room-title").textContent = `${room.name} · ${room.building}`;
+  document.getElementById("booking-room-title").textContent = room.name;
   const today = new Date();
   const dateInput = document.getElementById("booking-date");
   dateInput.min = localDateString(today);
@@ -242,7 +268,7 @@ function renderBookings() {
       <article class="booking-card">
         <div class="booking-date"><span>${month}</span><strong>${date.getDate()}</strong></div>
         <div>
-          <h3>${escapeHtml(item.room_name)} · ${escapeHtml(item.building)}</h3>
+          <h3>${escapeHtml(item.room_name)}</h3>
           <p>${escapeHtml(formatDate(item.date))} · ${item.start_time}–${item.end_time}</p>
           <p>${escapeHtml(item.purpose)} · ${item.attendees} attendee${item.attendees === 1 ? "" : "s"}</p>
           <span class="status ${item.status === "cancelled" ? "cancelled" : ""}">${item.status}</span>
@@ -281,8 +307,6 @@ async function loadAdmin() {
     document.getElementById("admin-room-list").innerHTML = rooms.rooms.map(room => `
       <tr>
         <td><strong>${escapeHtml(room.name)}</strong></td>
-        <td>${escapeHtml(room.building)}</td>
-        <td>${escapeHtml(room.floor)}</td>
         <td>${room.capacity}</td>
         <td><span class="status ${room.active ? "" : "cancelled"}">${room.active ? "Active" : "Inactive"}</span></td>
         <td>

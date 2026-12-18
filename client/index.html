@@ -23,6 +23,7 @@
       <a href="#profile" data-route="profile">Profile</a>
       <a href="#admin" data-route="admin" class="admin-link" hidden>Admin</a>
     </nav>
+    <span id="welcome-message" class="welcome-message" aria-live="polite" hidden></span>
     <button id="auth-button" class="button button-outline" type="button">Sign in</button>
   </header>
 
@@ -124,7 +125,7 @@
       <div class="admin-section">
         <h2>All rooms</h2>
         <div class="table-wrap"><table>
-          <thead><tr><th>Room</th><th>Building</th><th>Floor</th><th>Capacity</th><th>Status</th><th>Actions</th></tr></thead>
+          <thead><tr><th>Room</th><th>Capacity</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody id="admin-room-list"></tbody>
         </table></div>
       </div>

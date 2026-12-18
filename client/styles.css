@@ -31,6 +31,7 @@ a { color: inherit; }
 .nav-links a { text-decoration: none; font-size: 14px; padding: 28px 0 25px; border-bottom: 3px solid transparent; }
 .nav-links a.active { color: var(--red); border-bottom-color: var(--red); font-weight: 700; }
 .nav-toggle { display: none; border: 0; background: transparent; font-size: 24px; }
+.welcome-message { color: var(--muted); font-size: 13px; white-space: nowrap; }
 
 .button { border: 0; border-radius: 3px; min-height: 42px; padding: 11px 20px; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; cursor: pointer; font-weight: 700; font-size: 14px; }
 .button-primary { background: var(--red); color: #fff; }
@@ -80,7 +81,8 @@ a { color: inherit; }
 .room-card:nth-child(3n) .room-image { background: linear-gradient(135deg,#dfd4d6,#f3edee); }
 .room-content { padding: 18px; }
 .room-content h3 { margin: 0 0 5px; font-family: Georgia, serif; }
-.room-meta { color: var(--muted); font-size: 13px; }
+.room-meta { min-height: 34px; display: flex; flex-direction: column; gap: 3px; color: var(--muted); font-size: 12px; }
+.room-meta strong { color: var(--green); font-size: 13px; }
 .room-equipment { min-height: 40px; margin: 13px 0; color: #4d585f; font-size: 13px; }
 .room-footer { display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--line); padding-top: 13px; }
 .capacity { color: var(--green); font-size: 12px; font-weight: 800; }
@@ -167,6 +169,7 @@ th { background: var(--cream); }
   .brand-mark { width: 38px; height: 38px; }
   .brand strong { font-size: 16px; }
   .brand small { display: none; }
+  .welcome-message { max-width: 36vw; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
   #auth-button { margin-left: 2px; min-height: 38px; padding: 8px 10px; }
   .nav-links { top: 68px; }
   .hero { min-height: 420px; }
