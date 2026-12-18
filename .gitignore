@@ -1,5 +1,6 @@
 node_modules/
 .env
+email.env
 public/
 database/*.db
 database/*.db-shm

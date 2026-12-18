@@ -758,6 +758,47 @@ app.delete("/api/admin/rooms/:id", requireAuth, requireAdmin, asyncRoute(async (
   res.json({ ok: true });
 }));
 
+app.get("/api/admin/reservations", requireAuth, requireAdmin, asyncRoute(async (req, res) => {
+  const search = String(req.query.search || "").trim().toLocaleLowerCase();
+  if (db.isSupabase) {
+    const rows = await supabaseQuery(
+      supabase.from("reservations")
+        .select("*,room:rooms(name),user:users(name,email)")
+        .order("date", { ascending: false })
+        .order("start_time", { ascending: false })
+    );
+    const reservations = rows
+      .map(({ room, user, ...reservation }) => ({
+        ...reservation,
+        room_name: room.name,
+        user_name: user.name,
+        user_email: user.email
+      }))
+      .filter(reservation => !search || [
+        reservation.room_name,
+        reservation.user_name,
+        reservation.user_email
+      ].some(value => String(value).toLocaleLowerCase().includes(search)));
+    return res.json({ reservations });
+  }
+
+  let sql = `
+    SELECT r.*, rm.name AS room_name, u.name AS user_name, u.email AS user_email
+    FROM reservations r
+    JOIN rooms rm ON rm.id=r.room_id
+    JOIN users u ON u.id=r.user_id`;
+  const params = [];
+  if (search) {
+    sql += ` WHERE LOWER(rm.name) LIKE LOWER(?)
+      OR LOWER(u.name) LIKE LOWER(?)
+      OR LOWER(u.email) LIKE LOWER(?)`;
+    const pattern = `%${search}%`;
+    params.push(pattern, pattern, pattern);
+  }
+  sql += " ORDER BY r.date DESC,r.start_time DESC";
+  res.json({ reservations: await db.all(sql, params) });
+}));
+
 app.get("/api/admin/users", requireAuth, requireAdmin, asyncRoute(async (req, res) => {
   if (db.isSupabase) {
     const users = await supabaseQuery(

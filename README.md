@@ -52,6 +52,7 @@ Do not commit `.env`.
 - Persistent database records (SQLite locally; Supabase Data API or PostgreSQL in production)
 - Database-backed login sessions that work across serverless instances and expire after seven days
 - Administrator room create, edit and disable flows
+- Administrator booking list searchable by room, username or email
 - Responsive desktop and mobile interface
 - Booking confirmations are emailed to the account address when SMTP is configured; delivery status is recorded in the mail log
 

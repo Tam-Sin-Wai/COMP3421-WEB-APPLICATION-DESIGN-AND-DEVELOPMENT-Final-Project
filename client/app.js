@@ -6,6 +6,7 @@ const state = {
   pendingBookingRoomId: null,
   statusFilter: "confirmed",
   roomSearchRequestId: 0,
+  adminReservationSearchRequestId: 0,
   authMode: "login"
 };
 
@@ -417,8 +418,44 @@ async function loadAdmin() {
         </td>
       </tr>
     `).join("");
+    await loadAdminReservations(document.getElementById("admin-booking-search").value.trim());
   } catch (error) {
     toast(error.message, "error");
+  }
+}
+
+function renderAdminReservations(reservations) {
+  const tbody = document.getElementById("admin-booking-list");
+  if (!reservations.length) {
+    tbody.innerHTML = '<tr><td colspan="7">No bookings match your search.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = reservations.map(reservation => `
+    <tr>
+      <td>${escapeHtml(formatDate(reservation.date))}</td>
+      <td>${escapeHtml(reservation.start_time)}-${escapeHtml(reservation.end_time)}</td>
+      <td><strong>${escapeHtml(reservation.room_name)}</strong></td>
+      <td>${reservation.attendees}</td>
+      <td><span class="admin-booking-user">
+        <strong>${escapeHtml(reservation.user_name)}</strong>
+        <small>${escapeHtml(reservation.user_email)}</small>
+      </span></td>
+      <td>${escapeHtml(reservation.purpose)}</td>
+      <td><span class="status ${reservation.status === "confirmed" ? "" : "cancelled"}">${escapeHtml(reservation.status)}</span></td>
+    </tr>
+  `).join("");
+}
+
+async function loadAdminReservations(search = "") {
+  const requestId = ++state.adminReservationSearchRequestId;
+  try {
+    const params = new URLSearchParams();
+    if (search) params.set("search", search);
+    const data = await api(`/api/admin/reservations${params.size ? `?${params}` : ""}`);
+    if (requestId !== state.adminReservationSearchRequestId) return;
+    renderAdminReservations(data.reservations);
+  } catch (error) {
+    if (requestId === state.adminReservationSearchRequestId) toast(error.message, "error");
   }
 }
 
@@ -586,6 +623,13 @@ document.querySelector(".nav-toggle").addEventListener("click", event => {
 });
 
 document.getElementById("add-room-button").addEventListener("click", () => openRoomDialog());
+
+let adminReservationSearchTimer;
+document.getElementById("admin-booking-search").addEventListener("input", event => {
+  clearTimeout(adminReservationSearchTimer);
+  const search = event.currentTarget.value.trim();
+  adminReservationSearchTimer = setTimeout(() => loadAdminReservations(search), 200);
+});
 
 async function openRoomDialog(roomId) {
   document.getElementById("room-edit-id").value = roomId || "";

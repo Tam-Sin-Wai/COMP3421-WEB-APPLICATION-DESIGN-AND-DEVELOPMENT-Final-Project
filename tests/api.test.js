@@ -318,6 +318,38 @@ test("API login, rooms and conflict checks", async t => {
   });
   assert.equal(adminLogin.status, 200);
   const admin = await adminLogin.json();
+  const forbiddenReservations = await fetch(`${baseUrl}/api/admin/reservations`, {
+    headers: { Authorization: `Bearer ${login.token}` }
+  });
+  assert.equal(forbiddenReservations.status, 403);
+
+  const adminReservationsResponse = await fetch(`${baseUrl}/api/admin/reservations`, {
+    headers: { Authorization: `Bearer ${admin.token}` }
+  });
+  assert.equal(adminReservationsResponse.status, 200);
+  const adminReservations = (await adminReservationsResponse.json()).reservations;
+  const listedReservation = adminReservations.find(item => item.id === firstBody.reservation.id);
+  assert.equal(listedReservation.user_name, "Student User");
+  assert.equal(listedReservation.user_email, "student@connect.polyu.hk");
+
+  const emailSearchResponse = await fetch(
+    `${baseUrl}/api/admin/reservations?search=student%40connect.polyu.hk`,
+    { headers: { Authorization: `Bearer ${admin.token}` } }
+  );
+  assert.equal(emailSearchResponse.status, 200);
+  const emailSearch = (await emailSearchResponse.json()).reservations;
+  assert.ok(emailSearch.length > 0);
+  assert.ok(emailSearch.every(item => item.user_email === "student@connect.polyu.hk"));
+
+  const roomSearchResponse = await fetch(
+    `${baseUrl}/api/admin/reservations?search=PQ301`,
+    { headers: { Authorization: `Bearer ${admin.token}` } }
+  );
+  assert.equal(roomSearchResponse.status, 200);
+  const roomSearch = (await roomSearchResponse.json()).reservations;
+  assert.ok(roomSearch.length > 0);
+  assert.ok(roomSearch.every(item => item.room_name === "PQ301"));
+
   const statsResponse = await fetch(`${baseUrl}/api/admin/stats`, {
     headers: { Authorization: `Bearer ${admin.token}` }
   });
