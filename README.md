@@ -44,7 +44,7 @@ Do not commit `.env`.
 
 - Student and administrator sign-in
 - Account registration
-- Search rooms by name, equipment and capacity
+- Search rooms by name, equipment, capacity and date/time availability
 - Date and time availability
 - Create and cancel reservations
 - Server-side conflict checks

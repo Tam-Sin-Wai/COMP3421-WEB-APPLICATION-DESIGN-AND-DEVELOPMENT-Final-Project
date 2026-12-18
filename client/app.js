@@ -152,6 +152,34 @@ async function loadRooms(query = {}) {
   }
 }
 
+function getRoomSearchQuery() {
+  const query = {};
+  const search = document.getElementById("room-search").value.trim();
+  const capacity = document.getElementById("capacity-filter").value;
+  const date = document.getElementById("availability-date").value;
+  const startTime = document.getElementById("availability-start").value;
+  const endTime = document.getElementById("availability-end").value;
+  if (search) query.search = search;
+  if (capacity) query.capacity = capacity;
+  if (startTime || endTime) {
+    if (!startTime || !endTime || !date) {
+      throw new Error("Choose a date, start time, and end time to search availability.");
+    }
+    query.date = date;
+    query.startTime = startTime;
+    query.endTime = endTime;
+  }
+  return query;
+}
+
+function searchRooms() {
+  try {
+    loadRooms(getRoomSearchQuery());
+  } catch (error) {
+    toast(error.message, "error");
+  }
+}
+
 async function loadFeatured() {
   try {
     const data = await api("/api/rooms");
@@ -495,23 +523,19 @@ document.getElementById("booking-form").addEventListener("submit", async event =
 let roomSearchTimer;
 document.getElementById("room-search").addEventListener("input", event => {
   clearTimeout(roomSearchTimer);
-  const search = event.currentTarget.value.trim();
-  roomSearchTimer = setTimeout(() => loadRooms(search ? { search } : {}), 200);
+  roomSearchTimer = setTimeout(searchRooms, 200);
 });
 
 document.getElementById("search-button").addEventListener("click", () => {
   clearTimeout(roomSearchTimer);
-  const query = {};
-  const search = document.getElementById("room-search").value.trim();
-  const capacity = document.getElementById("capacity-filter").value;
-  if (search) query.search = search;
-  if (capacity) query.capacity = capacity;
-  loadRooms(query);
+  searchRooms();
 });
 
 document.getElementById("room-search").addEventListener("keydown", event => {
   if (event.key === "Enter") document.getElementById("search-button").click();
 });
+
+document.getElementById("availability-date").min = localDateString();
 
 document.querySelectorAll(".filter-tabs button").forEach(button => {
   button.addEventListener("click", () => {

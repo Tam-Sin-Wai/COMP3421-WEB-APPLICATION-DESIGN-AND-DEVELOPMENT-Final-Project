@@ -160,6 +160,29 @@ test("API login, rooms and conflict checks", async t => {
   const firstBody = await first.json();
   assert.equal(first.status, 201, firstBody.error);
 
+  const unavailableSearch = await fetch(
+    `${baseUrl}/api/rooms?date=${date}&startTime=12%3A30&endTime=13%3A30`
+  );
+  assert.equal(unavailableSearch.status, 200);
+  assert.equal((await unavailableSearch.json()).rooms.some(room => room.id === roomId), false);
+
+  const adjacentSearch = await fetch(
+    `${baseUrl}/api/rooms?date=${date}&startTime=13%3A30&endTime=14%3A30`
+  );
+  assert.equal(adjacentSearch.status, 200);
+  assert.equal((await adjacentSearch.json()).rooms.some(room => room.id === roomId), true);
+
+  const combinedSearch = await fetch(
+    `${baseUrl}/api/rooms?capacity=100&date=${date}&startTime=13%3A00&endTime=14%3A00`
+  );
+  assert.equal(combinedSearch.status, 200);
+  const combinedRooms = (await combinedSearch.json()).rooms;
+  assert.ok(combinedRooms.every(room => room.capacity >= 100));
+  assert.ok(combinedRooms.some(room => room.name === "TU201"));
+
+  const incompleteSearch = await fetch(`${baseUrl}/api/rooms?date=${date}&startTime=13%3A30`);
+  assert.equal(incompleteSearch.status, 400);
+
   const invalidTimeUpdate = await fetch(`${baseUrl}/api/reservations/${firstBody.reservation.id}`, {
     method: "PATCH",
     headers: {

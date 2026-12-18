@@ -65,11 +65,20 @@
       <div class="page-heading">
         <p class="eyebrow">ROOM DIRECTORY</p>
         <h1>Find a room</h1>
-        <p>Filter by name or minimum capacity, then choose an available slot.</p>
+        <p>Search by name or equipment, and combine a minimum capacity with availability for a selected date and time.</p>
       </div>
       <div class="toolbar">
         <label>Search
           <input id="room-search" type="search" placeholder="Room name or equipment">
+        </label>
+        <label>Date
+          <input id="availability-date" type="date">
+        </label>
+        <label>Start time
+          <input id="availability-start" type="time" min="08:30" max="21:30" step="1800">
+        </label>
+        <label>End time
+          <input id="availability-end" type="time" min="09:00" max="22:30" step="1800">
         </label>
         <label>Minimum capacity
           <select id="capacity-filter">
