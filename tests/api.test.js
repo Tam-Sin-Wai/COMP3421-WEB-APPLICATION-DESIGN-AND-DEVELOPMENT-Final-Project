@@ -4,10 +4,12 @@ const { spawn } = require("child_process");
 const fs = require("fs");
 const http = require("http");
 const path = require("path");
+const Database = require("better-sqlite3");
 const { postgresSql } = require("../server/sql");
 
 const testDb = path.join(process.cwd(), "database", "test.db");
 const sessionTestDb = path.join(process.cwd(), "database", "session-test.db");
+const roomUpgradeTestDb = path.join(process.cwd(), "database", "room-upgrade-test.db");
 const baseUrl = "http://127.0.0.1:3011";
 
 test("PostgreSQL placeholders are translated to numbered parameters", () => {
@@ -36,6 +38,7 @@ function startTestServer(port, dbPath, extraEnv = {}) {
       PORT: String(port),
       DB_PATH: dbPath,
       DATABASE_URL: "",
+      NODE_ENV: "test",
       SUPABASE_URL: "",
       SUPABASE_SECRET_KEY: "",
       SUPABASE_SERVICE_ROLE_KEY: "",
@@ -84,6 +87,9 @@ test("API login, rooms and conflict checks", async t => {
   assert.equal(roomsResponse.status, 200);
   const rooms = await roomsResponse.json();
   assert.ok(rooms.rooms.length >= 6);
+  assert.ok(rooms.rooms.some(room => room.name === "AG206" && room.capacity === 100));
+  assert.equal(rooms.rooms.filter(room => room.name === "TU201").length, 1);
+  assert.equal(rooms.rooms.find(room => room.name === "TU201").capacity, 204);
 
   const tomorrow = new Date();
   tomorrow.setDate(tomorrow.getDate() + 1);
@@ -104,6 +110,7 @@ test("API login, rooms and conflict checks", async t => {
     },
     body: JSON.stringify(booking)
   });
+
   const firstBody = await first.json();
   assert.equal(first.status, 201, firstBody.error);
 
@@ -178,6 +185,35 @@ test("API login, rooms and conflict checks", async t => {
     headers: { Authorization: `Bearer ${admin.token}` }
   });
   assert.equal(disableRoom.status, 200);
+});
+
+test("existing databases receive real PolyU rooms without duplicate codes", async t => {
+  removeTestDatabase(roomUpgradeTestDb);
+  const legacyDb = new Database(roomUpgradeTestDb);
+  legacyDb.exec(fs.readFileSync(path.join(process.cwd(), "database", "schema.sql"), "utf8"));
+  legacyDb.prepare(
+    "INSERT INTO users (name,email,password_hash,role) VALUES (?,?,?,?)"
+  ).run("Existing Student", "existing@polyu.edu.hk", "legacy-hash", "student");
+  legacyDb.prepare(`
+    INSERT INTO rooms (name,building,floor,capacity,equipment,description)
+    VALUES (?,?,?,?,?,?)`
+  ).run("TU201", "TU Building", "2/F", 6, "Monitor, Whiteboard", "Small seminar room");
+  legacyDb.close();
+
+  const url = "http://127.0.0.1:3014";
+  const child = startTestServer(3014, "./database/room-upgrade-test.db");
+  t.after(async () => {
+    await stopTestServer(child);
+    removeTestDatabase(roomUpgradeTestDb);
+  });
+  await waitForServer(url);
+
+  const response = await fetch(`${url}/api/rooms`);
+  assert.equal(response.status, 200);
+  const { rooms } = await response.json();
+  assert.ok(rooms.some(room => room.name === "Z209" && room.capacity === 493));
+  assert.equal(rooms.filter(room => room.name === "TU201").length, 1);
+  assert.equal(rooms.find(room => room.name === "TU201").capacity, 204);
 });
 
 test("login sessions survive a restart and logout revokes them", async t => {

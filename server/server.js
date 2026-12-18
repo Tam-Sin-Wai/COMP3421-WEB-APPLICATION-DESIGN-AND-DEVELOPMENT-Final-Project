@@ -119,10 +119,14 @@ function ensureDatabaseReady() {
       if (db.isSupabase) {
         const { count, error } = await supabase.from("users").select("id", { count: "exact", head: true });
         if (error) throw new Error(`Supabase user count failed: ${error.message}`);
-        if (count === 0) await require("./seed")();
+        const seed = require("./seed");
+        if (count === 0) await seed();
+        else await seed.ensureRealRooms();
       } else {
         const userCount = await db.get("SELECT COUNT(*) AS count FROM users");
-        if (Number(userCount.count) === 0) await require("./seed")();
+        const seed = require("./seed");
+        if (Number(userCount.count) === 0) await seed();
+        else await seed.ensureRealRooms();
       }
     })().catch(error => {
       databaseReady = null;
