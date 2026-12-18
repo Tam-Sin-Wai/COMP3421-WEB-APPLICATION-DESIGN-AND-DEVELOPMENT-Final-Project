@@ -246,10 +246,14 @@ test("API login, rooms and conflict checks", async t => {
   assert.match(smtp.messages[0], /Room: PQ301/);
   const mailDatabase = new Database(testDb);
   const mailLog = mailDatabase.prepare(
-    "SELECT to_email,status FROM mail_logs WHERE reservation_id=?"
+    "SELECT id,to_email,status FROM mail_logs WHERE reservation_id=?"
   ).get(firstBody.reservation.id);
   mailDatabase.close();
-  assert.deepEqual(mailLog, { to_email: "student@connect.polyu.hk", status: "sent" });
+  const firstMailLogId = mailLog.id;
+  assert.deepEqual(
+    { to_email: mailLog.to_email, status: mailLog.status },
+    { to_email: "student@connect.polyu.hk", status: "sent" }
+  );
 
   const unavailableSearch = await fetch(
     `${baseUrl}/api/rooms?date=${date}&startTime=12%3A30&endTime=13%3A30`
@@ -349,6 +353,42 @@ test("API login, rooms and conflict checks", async t => {
   const roomSearch = (await roomSearchResponse.json()).reservations;
   assert.ok(roomSearch.length > 0);
   assert.ok(roomSearch.every(item => item.room_name === "PQ301"));
+
+  const forbiddenDelete = await fetch(
+    `${baseUrl}/api/admin/reservations/${firstBody.reservation.id}`,
+    {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${login.token}` }
+    }
+  );
+  assert.equal(forbiddenDelete.status, 403);
+
+  const deleteReservation = await fetch(
+    `${baseUrl}/api/admin/reservations/${firstBody.reservation.id}`,
+    {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${admin.token}` }
+    }
+  );
+  assert.equal(deleteReservation.status, 200);
+  assert.deepEqual(await deleteReservation.json(), { ok: true });
+
+  const deletedReservation = await fetch(
+    `${baseUrl}/api/admin/reservations/${firstBody.reservation.id}`,
+    {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${admin.token}` }
+    }
+  );
+  assert.equal(deletedReservation.status, 404);
+  const deleteDatabase = new Database(testDb);
+  assert.equal(deleteDatabase.prepare(
+    "SELECT id FROM reservations WHERE id=?"
+  ).get(firstBody.reservation.id), undefined);
+  assert.equal(deleteDatabase.prepare(
+    "SELECT reservation_id FROM mail_logs WHERE id=?"
+  ).get(firstMailLogId).reservation_id, null);
+  deleteDatabase.close();
 
   const statsResponse = await fetch(`${baseUrl}/api/admin/stats`, {
     headers: { Authorization: `Bearer ${admin.token}` }

@@ -799,6 +799,22 @@ app.get("/api/admin/reservations", requireAuth, requireAdmin, asyncRoute(async (
   res.json({ reservations: await db.all(sql, params) });
 }));
 
+app.delete("/api/admin/reservations/:id", requireAuth, requireAdmin, asyncRoute(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) {
+    return res.status(400).json({ error: "Invalid booking ID." });
+  }
+  const reservation = await getReservation(id);
+  if (!reservation) return res.status(404).json({ error: "Booking not found." });
+
+  if (db.isSupabase) {
+    await supabaseQuery(supabase.from("reservations").delete().eq("id", id));
+  } else {
+    await db.run("DELETE FROM reservations WHERE id=?", [id]);
+  }
+  res.json({ ok: true });
+}));
+
 app.get("/api/admin/users", requireAuth, requireAdmin, asyncRoute(async (req, res) => {
   if (db.isSupabase) {
     const users = await supabaseQuery(

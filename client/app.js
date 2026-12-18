@@ -202,7 +202,7 @@ function searchRooms() {
 function populateSearchTimeOptions() {
   const start = 8 * 60 + 30;
   const closing = 22 * 60 + 30;
-  const interval = 30;
+  const interval = 60;
   const startSelect = document.getElementById("availability-start");
   const endSelect = document.getElementById("availability-end");
 
@@ -448,7 +448,7 @@ async function loadAdmin() {
 function renderAdminReservations(reservations) {
   const tbody = document.getElementById("admin-booking-list");
   if (!reservations.length) {
-    tbody.innerHTML = '<tr><td colspan="7">No bookings match your search.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="8">No bookings match your search.</td></tr>';
     return;
   }
   tbody.innerHTML = reservations.map(reservation => `
@@ -463,6 +463,7 @@ function renderAdminReservations(reservations) {
       </span></td>
       <td>${escapeHtml(reservation.purpose)}</td>
       <td><span class="status ${reservation.status === "confirmed" ? "" : "cancelled"}">${escapeHtml(reservation.status)}</span></td>
+      <td><button class="button button-danger button-small" type="button" data-delete-reservation="${reservation.id}">Delete</button></td>
     </tr>
   `).join("");
 }
@@ -526,6 +527,20 @@ document.addEventListener("click", async event => {
       await api(`/api/admin/rooms/${deleteRoom.dataset.deleteRoom}`, { method: "DELETE" });
       toast("Room disabled.");
       loadAdmin();
+    } catch (error) {
+      toast(error.message, "error");
+    }
+  }
+
+  const deleteReservation = event.target.closest("[data-delete-reservation]");
+  if (deleteReservation) {
+    if (!confirm("Permanently delete this booking? This action cannot be undone.")) return;
+    try {
+      await api(`/api/admin/reservations/${deleteReservation.dataset.deleteReservation}`, {
+        method: "DELETE"
+      });
+      toast("Booking permanently deleted.");
+      await loadAdmin();
     } catch (error) {
       toast(error.message, "error");
     }
