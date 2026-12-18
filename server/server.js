@@ -621,7 +621,6 @@ app.get("/api/admin/users", requireAuth, requireAdmin, asyncRoute(async (req, re
 }));
 
 app.use("/api", (req, res) => res.status(404).json({ error: "API endpoint not found." }));
-app.get("*", (req, res) => res.sendFile(path.join(staticDirectory, "index.html")));
 app.use((error, req, res, next) => {
   console.error("API request failed:", error);
   if (res.headersSent) return next(error);
