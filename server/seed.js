@@ -1,5 +1,5 @@
 const crypto = require("crypto");
-const { db, initializeDatabase } = require("./database");
+const { db, initializeDatabase, supabase } = require("./database");
 
 function passwordHash(password) {
   const salt = crypto.randomBytes(16).toString("hex");
@@ -16,6 +16,46 @@ async function seed() {
   }
 
   await initializeDatabase();
+  if (db.isSupabase) {
+    const { count, error: countError } = await supabase.from("users").select("id", { count: "exact", head: true });
+    if (countError) throw new Error(`Supabase seed check failed: ${countError.message}`);
+    if (count > 0) {
+      console.log("Database already contains data; seed skipped.");
+      return;
+    }
+
+    const users = await supabase.from("users").insert([
+      { name: "Student User", email: "student@connect.polyu.hk", password_hash: passwordHash(studentPassword), role: "student" },
+      { name: "Alex Chan", email: "alex.chan@polyu.edu.hk", password_hash: passwordHash(studentPassword), role: "student" },
+      { name: "Room Administrator", email: "admin@polyu.edu.hk", password_hash: passwordHash(adminPassword), role: "admin" }
+    ]).select("id,email");
+    if (users.error) throw new Error(`Supabase user seeding failed: ${users.error.message}`);
+
+    const rooms = await supabase.from("rooms").insert([
+      { name: "PQ301", building: "Pao Yue-kong Library", floor: "3/F", capacity: 8, equipment: "Projector, Whiteboard", description: "Quiet group study room" },
+      { name: "PQ305", building: "Pao Yue-kong Library", floor: "3/F", capacity: 12, equipment: "Display, HDMI, Whiteboard", description: "Collaborative study room" },
+      { name: "PQ406", building: "Pao Yue-kong Library", floor: "4/F", capacity: 20, equipment: "Projector, Microphone", description: "Presentation practice room" },
+      { name: "TU201", building: "TU Building", floor: "2/F", capacity: 6, equipment: "Monitor, Whiteboard", description: "Small seminar room" },
+      { name: "TU207", building: "TU Building", floor: "2/F", capacity: 16, equipment: "Projector, Audio, Camera", description: "Team project room" },
+      { name: "M1501", building: "M Building", floor: "15/F", capacity: 30, equipment: "Projector, Microphone, Video conferencing", description: "Large meeting room" }
+    ]).select("id,name");
+    if (rooms.error) throw new Error(`Supabase room seeding failed: ${rooms.error.message}`);
+
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const date = tomorrow.toISOString().slice(0, 10);
+    const student = users.data.find(user => user.email === "student@connect.polyu.hk");
+    const pq301 = rooms.data.find(room => room.name === "PQ301");
+    const tu201 = rooms.data.find(room => room.name === "TU201");
+    const reservations = await supabase.from("reservations").insert([
+      { user_id: student.id, room_id: pq301.id, date, start_time: "10:00", end_time: "12:00", purpose: "COMP3421 project meeting", attendees: 5, status: "confirmed" },
+      { user_id: student.id, room_id: tu201.id, date, start_time: "14:00", end_time: "16:00", purpose: "Interview practice", attendees: 4, status: "confirmed" }
+    ]);
+    if (reservations.error) throw new Error(`Supabase reservation seeding failed: ${reservations.error.message}`);
+    console.log("Seed data created.");
+    return;
+  }
+
   const seedVersion = await db.get("SELECT COUNT(*) AS count FROM users");
   if (Number(seedVersion.count) > 0) {
     console.log("Database already contains data; seed skipped.");

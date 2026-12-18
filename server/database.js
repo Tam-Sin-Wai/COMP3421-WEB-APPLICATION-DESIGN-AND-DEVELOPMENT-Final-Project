@@ -3,12 +3,21 @@ const path = require("path");
 require("dotenv").config({ path: path.join(__dirname, "..", ".env") });
 const { postgresSql } = require("./sql");
 
-const isPostgres = Boolean(process.env.DATABASE_URL);
+const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
+const supabaseKey = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
+const isSupabase = Boolean(supabaseUrl && supabaseKey);
+const isPostgres = Boolean(!isSupabase && process.env.DATABASE_URL);
+let supabase = null;
 let sqlite = null;
 let pool = null;
 let sqliteQueue = Promise.resolve();
 
-if (isPostgres) {
+if (isSupabase) {
+  const { createClient } = require("@supabase/supabase-js");
+  supabase = createClient(supabaseUrl, supabaseKey, {
+    auth: { persistSession: false, autoRefreshToken: false }
+  });
+} else if (isPostgres) {
   const { Pool, types } = require("pg");
   types.setTypeParser(20, value => Number(value));
   pool = new Pool({
@@ -62,6 +71,7 @@ const sqliteExecutor = sqlite ? createExecutor(sqlite) : null;
 
 const db = {
   isPostgres,
+  isSupabase,
   forUpdate: isPostgres ? " FOR UPDATE" : "",
 
   async get(sql, params = []) {
@@ -115,6 +125,16 @@ const db = {
 };
 
 async function initializeDatabase() {
+  if (isSupabase) {
+    const { error } = await supabase.from("users").select("id").limit(1);
+    if (error) {
+      throw new Error(
+        `Supabase database check failed: ${error.message}. Confirm the project URL and server-side secret key, then apply database/schema.postgres.sql in the Supabase SQL Editor.`
+      );
+    }
+    return;
+  }
+
   if (isPostgres) {
     const schema = fs.readFileSync(
       path.join(__dirname, "..", "database", "schema.postgres.sql"),
@@ -186,4 +206,4 @@ async function initializeDatabase() {
   `);
 }
 
-module.exports = { db, initializeDatabase };
+module.exports = { db, initializeDatabase, supabase };

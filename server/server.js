@@ -1,7 +1,7 @@
 const express = require("express");
 const crypto = require("crypto");
 const path = require("path");
-const { db, initializeDatabase } = require("./database");
+const { db, initializeDatabase, supabase } = require("./database");
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -38,9 +38,30 @@ function hashToken(token) {
   return crypto.createHash("sha256").update(token).digest("hex");
 }
 
+async function supabaseQuery(query) {
+  const { data, error } = await query;
+  if (error) {
+    const failure = new Error(error.message);
+    failure.code = error.code;
+    throw failure;
+  }
+  return data;
+}
+
 async function getUser(req) {
   const token = getToken(req);
   if (!token) return null;
+  if (db.isSupabase) {
+    const session = await supabaseQuery(
+      supabase
+        .from("auth_sessions")
+        .select("user:users(id,name,email,role)")
+        .eq("token_hash", hashToken(token))
+        .gt("expires_at", new Date().toISOString())
+        .maybeSingle()
+    );
+    return session ? session.user : null;
+  }
   return db.get(`
     SELECT u.id,u.name,u.email,u.role
     FROM auth_sessions s JOIN users u ON u.id=s.user_id
@@ -52,6 +73,15 @@ async function createSession(user, executor = db) {
   const token = crypto.randomBytes(32).toString("hex");
   const now = new Date();
   const expiresAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  if (db.isSupabase) {
+    await supabaseQuery(supabase.from("auth_sessions").delete().lte("expires_at", now.toISOString()));
+    await supabaseQuery(supabase.from("auth_sessions").insert({
+      token_hash: hashToken(token),
+      user_id: user.id,
+      expires_at: expiresAt
+    }));
+    return token;
+  }
   await executor.run("DELETE FROM auth_sessions WHERE expires_at <= ?", [now.toISOString()]);
   await executor.run(
     "INSERT INTO auth_sessions (token_hash,user_id,expires_at) VALUES (?,?,?)",
@@ -82,12 +112,18 @@ function asyncRoute(handler) {
 function ensureDatabaseReady() {
   if (!databaseReady) {
     databaseReady = (async () => {
-      if (process.env.NODE_ENV === "production" && !db.isPostgres) {
-        throw new Error("DATABASE_URL must be set to persistent PostgreSQL in production.");
+      if (process.env.NODE_ENV === "production" && !db.isPostgres && !db.isSupabase) {
+        throw new Error("Configure Supabase URL and server-side secret key, or DATABASE_URL, in production.");
       }
       await initializeDatabase();
-      const userCount = await db.get("SELECT COUNT(*) AS count FROM users");
-      if (Number(userCount.count) === 0) await require("./seed")();
+      if (db.isSupabase) {
+        const { count, error } = await supabase.from("users").select("id", { count: "exact", head: true });
+        if (error) throw new Error(`Supabase user count failed: ${error.message}`);
+        if (count === 0) await require("./seed")();
+      } else {
+        const userCount = await db.get("SELECT COUNT(*) AS count FROM users");
+        if (Number(userCount.count) === 0) await require("./seed")();
+      }
     })().catch(error => {
       databaseReady = null;
       throw error;
@@ -128,6 +164,13 @@ async function findConflict(executor, roomId, date, startTime, endTime, excludeI
   return executor.get(sql, params);
 }
 
+async function getReservation(id) {
+  if (db.isSupabase) {
+    return supabaseQuery(supabase.from("reservations").select("*").eq("id", id).maybeSingle());
+  }
+  return db.get("SELECT * FROM reservations WHERE id=?", [id]);
+}
+
 function isUniqueViolation(error) {
   return error.code === "23505" || error.code === "SQLITE_CONSTRAINT_UNIQUE";
 }
@@ -141,6 +184,16 @@ app.post("/api/auth/register", asyncRoute(async (req, res) => {
   if (password.length < 8) return res.status(400).json({ error: "Password must be at least 8 characters." });
   const passwordHash = hashPassword(password);
   try {
+    if (db.isSupabase) {
+      const user = await supabaseQuery(
+        supabase.from("users")
+          .insert({ name, email, password_hash: passwordHash, role: "student" })
+          .select("id,name,email,role")
+          .single()
+      );
+      const token = await createSession(user);
+      return res.status(201).json({ user, token });
+    }
     const result = await db.transaction(async tx => {
       const inserted = await tx.get(
         "INSERT INTO users (name,email,password_hash,role) VALUES (?,?,?,?) RETURNING id",
@@ -159,7 +212,9 @@ app.post("/api/auth/register", asyncRoute(async (req, res) => {
 app.post("/api/auth/login", asyncRoute(async (req, res) => {
   const email = String(req.body.email || "").trim().toLowerCase();
   const password = String(req.body.password || "");
-  const user = await db.get("SELECT * FROM users WHERE email=?", [email]);
+  const user = db.isSupabase
+    ? await supabaseQuery(supabase.from("users").select("*").eq("email", email).maybeSingle())
+    : await db.get("SELECT * FROM users WHERE email=?", [email]);
   if (!user || !verifyPassword(password, user.password_hash)) {
     return res.status(401).json({ error: "Incorrect email or password." });
   }
@@ -169,7 +224,11 @@ app.post("/api/auth/login", asyncRoute(async (req, res) => {
 }));
 
 app.post("/api/auth/logout", requireAuth, asyncRoute(async (req, res) => {
-  await db.run("DELETE FROM auth_sessions WHERE token_hash=?", [hashToken(getToken(req))]);
+  if (db.isSupabase) {
+    await supabaseQuery(supabase.from("auth_sessions").delete().eq("token_hash", hashToken(getToken(req))));
+  } else {
+    await db.run("DELETE FROM auth_sessions WHERE token_hash=?", [hashToken(getToken(req))]);
+  }
   res.json({ ok: true });
 }));
 
@@ -178,6 +237,23 @@ app.get("/api/auth/me", requireAuth, (req, res) => res.json({ user: req.user }))
 app.get("/api/rooms", asyncRoute(async (req, res) => {
   const search = String(req.query.search || "").trim();
   const capacity = Number.parseInt(req.query.capacity, 10);
+  if (db.isSupabase) {
+    let rooms = await supabaseQuery(
+      supabase.from("rooms").select("*").eq("active", 1).order("building").order("name")
+    );
+    if (search) {
+      const needle = search.toLocaleLowerCase();
+      rooms = rooms.filter(room =>
+        [room.name, room.building, room.equipment].some(value =>
+          String(value).toLocaleLowerCase().includes(needle)
+        )
+      );
+    }
+    if (Number.isInteger(capacity) && capacity > 0) {
+      rooms = rooms.filter(room => room.capacity >= capacity);
+    }
+    return res.json({ rooms });
+  }
   let sql = "SELECT * FROM rooms WHERE active=1";
   const params = [];
   if (search) {
@@ -196,6 +272,28 @@ app.get("/api/rooms/:id/availability", asyncRoute(async (req, res) => {
   const roomId = Number(req.params.id);
   const date = String(req.query.date || "");
   if (!validDate(date)) return res.status(400).json({ error: "Choose a valid date." });
+  if (db.isSupabase) {
+    const room = await supabaseQuery(
+      supabase.from("rooms").select("*").eq("id", roomId).eq("active", 1).maybeSingle()
+    );
+    if (!room) return res.status(404).json({ error: "Room not found." });
+    const occupied = await supabaseQuery(
+      supabase.from("reservations")
+        .select("start_time,end_time")
+        .eq("room_id", roomId)
+        .eq("date", date)
+        .eq("status", "confirmed")
+        .order("start_time")
+    );
+    const slots = [];
+    for (let minutes = 9 * 60; minutes <= 21 * 60 - 60; minutes += 60) {
+      const start = `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+      const endMinutes = minutes + 60;
+      const end = `${String(Math.floor(endMinutes / 60)).padStart(2, "0")}:${String(endMinutes % 60).padStart(2, "0")}`;
+      slots.push({ start, end, available: !occupied.some(item => item.start_time < end && item.end_time > start) });
+    }
+    return res.json({ room, slots, occupied });
+  }
   const room = await db.get("SELECT * FROM rooms WHERE id=? AND active=1", [roomId]);
   if (!room) return res.status(404).json({ error: "Room not found." });
   const occupied = await db.all(
@@ -238,42 +336,89 @@ app.post("/api/reservations", requireAuth, asyncRoute(async (req, res) => {
     return res.status(400).json({ error: "Enter a valid number of attendees." });
   }
 
-  const result = await db.transaction(async tx => {
-    const room = await tx.get(
-      `SELECT * FROM rooms WHERE id=? AND active=1${db.forUpdate}`,
-      [roomId]
-    );
-    if (!room) return { error: "Room not found.", status: 404 };
-    if (attendees > room.capacity) {
-      return { error: `This room holds up to ${room.capacity} people.`, status: 400 };
+  let reservationId;
+  if (db.isSupabase) {
+    const result = await supabaseQuery(supabase.rpc("create_room_reservation", {
+      p_user_id: Number(req.user.id),
+      p_room_id: roomId,
+      p_date: date,
+      p_start_time: startTime,
+      p_end_time: endTime,
+      p_purpose: purpose,
+      p_attendees: attendees
+    }));
+    if (result.error) {
+      const failures = {
+        room_not_found: [404, "Room not found."],
+        capacity_exceeded: [400, `This room holds up to ${result.capacity} people.`],
+        booking_conflict: [409, "This room is already booked for the selected time."]
+      };
+      const failure = failures[result.error];
+      if (failure) return res.status(failure[0]).json({ error: failure[1] });
+      throw new Error("Supabase could not create the reservation.");
     }
-    if (await findConflict(tx, roomId, date, startTime, endTime)) {
-      return { error: "This room is already booked for the selected time.", status: 409 };
-    }
-    const inserted = await tx.get(`
-      INSERT INTO reservations
-        (user_id,room_id,date,start_time,end_time,purpose,attendees,status)
-      VALUES (?,?,?,?,?,?,?, 'confirmed')
-      RETURNING id
-    `, [req.user.id, roomId, date, startTime, endTime, purpose, attendees]);
-    const subject = `Room booking confirmed - ${room.name}`;
-    const body = `${room.name}, ${room.building}, ${date}, ${startTime}-${endTime}. Purpose: ${purpose}`;
-    await tx.run(
-      "INSERT INTO mail_logs (user_id,reservation_id,to_email,subject,body,status) VALUES (?,?,?,?,?,?)",
-      [req.user.id, inserted.id, req.user.email, subject, body, "queued"]
-    );
-    return { reservationId: inserted.id };
-  });
-  if (result.error) return res.status(result.status).json({ error: result.error });
+    reservationId = result.reservation_id;
+  } else {
+    const result = await db.transaction(async tx => {
+      const room = await tx.get(
+        `SELECT * FROM rooms WHERE id=? AND active=1${db.forUpdate}`,
+        [roomId]
+      );
+      if (!room) return { error: "Room not found.", status: 404 };
+      if (attendees > room.capacity) {
+        return { error: `This room holds up to ${room.capacity} people.`, status: 400 };
+      }
+      if (await findConflict(tx, roomId, date, startTime, endTime)) {
+        return { error: "This room is already booked for the selected time.", status: 409 };
+      }
+      const inserted = await tx.get(`
+        INSERT INTO reservations
+          (user_id,room_id,date,start_time,end_time,purpose,attendees,status)
+        VALUES (?,?,?,?,?,?,?, 'confirmed')
+        RETURNING id
+      `, [req.user.id, roomId, date, startTime, endTime, purpose, attendees]);
+      const subject = `Room booking confirmed - ${room.name}`;
+      const body = `${room.name}, ${room.building}, ${date}, ${startTime}-${endTime}. Purpose: ${purpose}`;
+      await tx.run(
+        "INSERT INTO mail_logs (user_id,reservation_id,to_email,subject,body,status) VALUES (?,?,?,?,?,?)",
+        [req.user.id, inserted.id, req.user.email, subject, body, "queued"]
+      );
+      return { reservationId: inserted.id };
+    });
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    reservationId = result.reservationId;
+  }
 
-  const reservation = await db.get(`
-    SELECT r.*, rm.name AS room_name, rm.building
-    FROM reservations r JOIN rooms rm ON rm.id=r.room_id
-    WHERE r.id=?`, [result.reservationId]);
+  const reservation = db.isSupabase
+    ? await supabaseQuery(
+      supabase.from("reservations")
+        .select("*,room:rooms(name,building)")
+        .eq("id", reservationId)
+        .single()
+    ).then(row => ({ ...row, room_name: row.room.name, building: row.room.building }))
+    : await db.get(`
+      SELECT r.*, rm.name AS room_name, rm.building
+      FROM reservations r JOIN rooms rm ON rm.id=r.room_id
+      WHERE r.id=?`, [reservationId]);
   res.status(201).json({ reservation, message: "Room booked successfully." });
 }));
 
 app.get("/api/reservations", requireAuth, asyncRoute(async (req, res) => {
+  if (db.isSupabase) {
+    let query = supabase.from("reservations")
+      .select("*,room:rooms(name,building,floor)")
+      .order("date", { ascending: false })
+      .order("start_time", { ascending: false });
+    if (req.user.role !== "admin") query = query.eq("user_id", req.user.id);
+    const rows = await supabaseQuery(query);
+    const reservations = rows.map(row => ({
+      ...row,
+      room_name: row.room.name,
+      building: row.room.building,
+      floor: row.room.floor
+    }));
+    return res.json({ reservations });
+  }
   let sql = `
     SELECT r.*, rm.name AS room_name, rm.building, rm.floor
     FROM reservations r JOIN rooms rm ON rm.id=r.room_id`;
@@ -288,7 +433,7 @@ app.get("/api/reservations", requireAuth, asyncRoute(async (req, res) => {
 
 app.patch("/api/reservations/:id", requireAuth, asyncRoute(async (req, res) => {
   const id = Number(req.params.id);
-  const reservation = await db.get("SELECT * FROM reservations WHERE id=?", [id]);
+  const reservation = await getReservation(id);
   if (!reservation) return res.status(404).json({ error: "Reservation not found." });
   if (req.user.role !== "admin" && reservation.user_id !== req.user.id) {
     return res.status(403).json({ error: "You cannot modify this reservation." });
@@ -297,7 +442,11 @@ app.patch("/api/reservations/:id", requireAuth, asyncRoute(async (req, res) => {
     return res.status(400).json({ error: "Invalid reservation status." });
   }
   if (req.body.status) {
-    await db.run("UPDATE reservations SET status=? WHERE id=?", [req.body.status, id]);
+    if (db.isSupabase) {
+      await supabaseQuery(supabase.from("reservations").update({ status: req.body.status }).eq("id", id));
+    } else {
+      await db.run("UPDATE reservations SET status=? WHERE id=?", [req.body.status, id]);
+    }
   } else {
     const date = String(req.body.date || reservation.date);
     const startTime = String(req.body.startTime || reservation.start_time);
@@ -308,35 +457,68 @@ app.patch("/api/reservations/:id", requireAuth, asyncRoute(async (req, res) => {
       return res.status(400).json({ error: "Enter valid date and time values." });
     }
     if (purpose.length < 3) return res.status(400).json({ error: "Purpose must be at least 3 characters." });
-    const room = await db.get("SELECT capacity FROM rooms WHERE id=?", [reservation.room_id]);
+    const room = db.isSupabase
+      ? await supabaseQuery(supabase.from("rooms").select("capacity").eq("id", reservation.room_id).single())
+      : await db.get("SELECT capacity FROM rooms WHERE id=?", [reservation.room_id]);
     if (!Number.isInteger(attendees) || attendees < 1 || attendees > room.capacity) {
       return res.status(400).json({ error: `Attendees must be between 1 and ${room.capacity}.` });
     }
-    const updated = await db.transaction(async tx => {
-      await tx.get(`SELECT id FROM rooms WHERE id=?${db.forUpdate}`, [reservation.room_id]);
-      if (await findConflict(tx, reservation.room_id, date, startTime, endTime, id)) return false;
-      await tx.run(`
-        UPDATE reservations SET date=?,start_time=?,end_time=?,purpose=?,attendees=?
-        WHERE id=?`, [date, startTime, endTime, purpose, attendees, id]);
-      return true;
-    });
+    const updated = db.isSupabase
+      ? await supabaseQuery(supabase.rpc("update_room_reservation", {
+        p_reservation_id: id,
+        p_room_id: Number(reservation.room_id),
+        p_date: date,
+        p_start_time: startTime,
+        p_end_time: endTime,
+        p_purpose: purpose,
+        p_attendees: attendees
+      }))
+      : await db.transaction(async tx => {
+        await tx.get(`SELECT id FROM rooms WHERE id=?${db.forUpdate}`, [reservation.room_id]);
+        if (await findConflict(tx, reservation.room_id, date, startTime, endTime, id)) return false;
+        await tx.run(`
+          UPDATE reservations SET date=?,start_time=?,end_time=?,purpose=?,attendees=?
+          WHERE id=?`, [date, startTime, endTime, purpose, attendees, id]);
+        return true;
+      });
     if (!updated) return res.status(409).json({ error: "This time overlaps another confirmed booking." });
   }
-  res.json({ reservation: await db.get("SELECT * FROM reservations WHERE id=?", [id]) });
+  res.json({ reservation: await getReservation(id) });
 }));
 
 app.delete("/api/reservations/:id", requireAuth, asyncRoute(async (req, res) => {
   const id = Number(req.params.id);
-  const reservation = await db.get("SELECT * FROM reservations WHERE id=?", [id]);
+  const reservation = await getReservation(id);
   if (!reservation) return res.status(404).json({ error: "Reservation not found." });
   if (req.user.role !== "admin" && reservation.user_id !== req.user.id) {
     return res.status(403).json({ error: "You cannot cancel this reservation." });
   }
-  await db.run("UPDATE reservations SET status='cancelled' WHERE id=?", [id]);
+  if (db.isSupabase) {
+    await supabaseQuery(supabase.from("reservations").update({ status: "cancelled" }).eq("id", id));
+  } else {
+    await db.run("UPDATE reservations SET status='cancelled' WHERE id=?", [id]);
+  }
   res.json({ ok: true });
 }));
 
 app.get("/api/admin/stats", requireAuth, requireAdmin, asyncRoute(async (req, res) => {
+  if (db.isSupabase) {
+    const [rooms, users, reservations, confirmed] = await Promise.all([
+      supabase.from("rooms").select("id", { count: "exact", head: true }).eq("active", 1),
+      supabase.from("users").select("id", { count: "exact", head: true }),
+      supabase.from("reservations").select("id", { count: "exact", head: true }),
+      supabase.from("reservations").select("id", { count: "exact", head: true }).eq("status", "confirmed")
+    ]);
+    for (const result of [rooms, users, reservations, confirmed]) {
+      if (result.error) throw new Error(`Supabase stats query failed: ${result.error.message}`);
+    }
+    return res.json({
+      rooms: rooms.count || 0,
+      users: users.count || 0,
+      reservations: reservations.count || 0,
+      confirmed: confirmed.count || 0
+    });
+  }
   const [rooms, users, reservations, confirmed] = await Promise.all([
     db.get("SELECT COUNT(*) AS count FROM rooms WHERE active=1"),
     db.get("SELECT COUNT(*) AS count FROM users"),
@@ -352,6 +534,10 @@ app.get("/api/admin/stats", requireAuth, requireAdmin, asyncRoute(async (req, re
 }));
 
 app.get("/api/admin/rooms", requireAuth, requireAdmin, asyncRoute(async (req, res) => {
+  if (db.isSupabase) {
+    const rooms = await supabaseQuery(supabase.from("rooms").select("*").order("building").order("name"));
+    return res.json({ rooms });
+  }
   res.json({ rooms: await db.all("SELECT * FROM rooms ORDER BY building,name") });
 }));
 
@@ -364,15 +550,30 @@ app.post("/api/admin/rooms", requireAuth, requireAdmin, asyncRoute(async (req, r
   if (!name || !building || !floor || !Number.isInteger(capacity) || capacity < 1) {
     return res.status(400).json({ error: "Name, building, floor and a valid capacity are required." });
   }
+  const values = {
+    name,
+    building,
+    floor,
+    capacity,
+    equipment: String(body.equipment || "").trim(),
+    description: String(body.description || "").trim(),
+    active: 1
+  };
+  if (db.isSupabase) {
+    const room = await supabaseQuery(supabase.from("rooms").insert(values).select("*").single());
+    return res.status(201).json({ room });
+  }
   const inserted = await db.get(`
     INSERT INTO rooms (name,building,floor,capacity,equipment,description,active)
     VALUES (?,?,?,?,?,?,1) RETURNING id`,
-  [name, building, floor, capacity, String(body.equipment || "").trim(), String(body.description || "").trim()]);
+  [name, building, floor, capacity, values.equipment, values.description]);
   res.status(201).json({ room: await db.get("SELECT * FROM rooms WHERE id=?", [inserted.id]) });
 }));
 
 app.patch("/api/admin/rooms/:id", requireAuth, requireAdmin, asyncRoute(async (req, res) => {
-  const room = await db.get("SELECT * FROM rooms WHERE id=?", [req.params.id]);
+  const room = db.isSupabase
+    ? await supabaseQuery(supabase.from("rooms").select("*").eq("id", req.params.id).maybeSingle())
+    : await db.get("SELECT * FROM rooms WHERE id=?", [req.params.id]);
   if (!room) return res.status(404).json({ error: "Room not found." });
   const values = {
     name: String(req.body.name ?? room.name).trim(),
@@ -386,6 +587,10 @@ app.patch("/api/admin/rooms/:id", requireAuth, requireAdmin, asyncRoute(async (r
   if (!values.name || !values.building || !values.floor || !Number.isInteger(values.capacity) || values.capacity < 1) {
     return res.status(400).json({ error: "Invalid room details." });
   }
+  if (db.isSupabase) {
+    const updated = await supabaseQuery(supabase.from("rooms").update(values).eq("id", room.id).select("*").single());
+    return res.json({ room: updated });
+  }
   await db.run(`
     UPDATE rooms SET name=?,building=?,floor=?,capacity=?,equipment=?,description=?,active=? WHERE id=?`,
   [values.name, values.building, values.floor, values.capacity, values.equipment, values.description, values.active, room.id]);
@@ -393,13 +598,25 @@ app.patch("/api/admin/rooms/:id", requireAuth, requireAdmin, asyncRoute(async (r
 }));
 
 app.delete("/api/admin/rooms/:id", requireAuth, requireAdmin, asyncRoute(async (req, res) => {
-  const room = await db.get("SELECT * FROM rooms WHERE id=?", [req.params.id]);
+  const room = db.isSupabase
+    ? await supabaseQuery(supabase.from("rooms").select("*").eq("id", req.params.id).maybeSingle())
+    : await db.get("SELECT * FROM rooms WHERE id=?", [req.params.id]);
   if (!room) return res.status(404).json({ error: "Room not found." });
-  await db.run("UPDATE rooms SET active=0 WHERE id=?", [room.id]);
+  if (db.isSupabase) {
+    await supabaseQuery(supabase.from("rooms").update({ active: 0 }).eq("id", room.id));
+  } else {
+    await db.run("UPDATE rooms SET active=0 WHERE id=?", [room.id]);
+  }
   res.json({ ok: true });
 }));
 
 app.get("/api/admin/users", requireAuth, requireAdmin, asyncRoute(async (req, res) => {
+  if (db.isSupabase) {
+    const users = await supabaseQuery(
+      supabase.from("users").select("id,name,email,role,created_at").order("id")
+    );
+    return res.json({ users });
+  }
   res.json({ users: await db.all("SELECT id,name,email,role,created_at FROM users ORDER BY id") });
 }));
 

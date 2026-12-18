@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { spawn } = require("child_process");
 const fs = require("fs");
+const http = require("http");
 const path = require("path");
 const { postgresSql } = require("../server/sql");
 
@@ -27,10 +28,20 @@ async function waitForServer(url) {
   throw new Error("Test server did not start");
 }
 
-function startTestServer(port, dbPath) {
+function startTestServer(port, dbPath, extraEnv = {}) {
   return spawn(process.execPath, ["server/server.js"], {
     cwd: process.cwd(),
-    env: { ...process.env, PORT: String(port), DB_PATH: dbPath, DATABASE_URL: "" },
+    env: {
+      ...process.env,
+      PORT: String(port),
+      DB_PATH: dbPath,
+      DATABASE_URL: "",
+      SUPABASE_URL: "",
+      SUPABASE_SECRET_KEY: "",
+      SUPABASE_SERVICE_ROLE_KEY: "",
+      NEXT_PUBLIC_SUPABASE_URL: "",
+      ...extraEnv
+    },
     stdio: "ignore"
   });
 }
@@ -205,4 +216,69 @@ test("login sessions survive a restart and logout revokes them", async t => {
     headers: { Authorization: `Bearer ${token}` }
   });
   assert.equal(revokedResponse.status, 401);
+});
+
+test("Supabase configuration uses the server-side Data API key", {
+  skip: Number(process.versions.node.split(".")[0]) < 22
+    ? "Supabase client and deployment runtime require Node.js 22+"
+    : false
+}, async t => {
+  const apiKeySeen = [];
+  const requestsSeen = [];
+  const mockSupabase = http.createServer((req, res) => {
+    apiKeySeen.push(req.headers.apikey);
+    requestsSeen.push(`${req.method} ${req.url}`);
+    res.setHeader("Content-Type", "application/json");
+    if (req.method === "HEAD" && req.url.startsWith("/rest/v1/users")) {
+      res.setHeader("Content-Range", "*/1");
+      res.writeHead(200);
+      return res.end();
+    }
+    if (req.method === "GET" && req.url.startsWith("/rest/v1/users")) {
+      res.writeHead(200);
+      return res.end("[]");
+    }
+    if (req.method === "GET" && req.url.startsWith("/rest/v1/rooms")) {
+      res.writeHead(200);
+      return res.end("[]");
+    }
+    res.writeHead(404);
+    res.end(JSON.stringify({ message: "Unexpected mock request" }));
+  });
+  await new Promise(resolve => mockSupabase.listen(0, "127.0.0.1", resolve));
+  const mockPort = mockSupabase.address().port;
+  const appPort = 3013;
+  const url = `http://127.0.0.1:${appPort}`;
+  const child = spawn(process.execPath, ["server/server.js"], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      PORT: String(appPort),
+      DATABASE_URL: "",
+      SUPABASE_URL: `http://127.0.0.1:${mockPort}`,
+      SUPABASE_SECRET_KEY: "test-server-secret",
+      SUPABASE_SERVICE_ROLE_KEY: "",
+      NEXT_PUBLIC_SUPABASE_URL: "",
+      NODE_ENV: "test"
+    },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  let serverOutput = "";
+  child.stdout.on("data", chunk => { serverOutput += chunk.toString(); });
+  child.stderr.on("data", chunk => { serverOutput += chunk.toString(); });
+  t.after(async () => {
+    await stopTestServer(child);
+    await new Promise(resolve => mockSupabase.close(resolve));
+  });
+
+  try {
+    await waitForServer(url);
+  } catch (error) {
+    throw new Error(`${error.message}; requests: ${requestsSeen.join(", ")}; server: ${serverOutput}`);
+  }
+  const response = await fetch(`${url}/api/rooms`);
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).rooms, []);
+  assert.ok(apiKeySeen.length > 0);
+  assert.ok(apiKeySeen.every(key => key === "test-server-secret"));
 });
