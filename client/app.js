@@ -141,7 +141,7 @@ async function loadFeatured() {
 function renderRooms(rooms, containerId) {
   const container = document.getElementById(containerId);
   if (!rooms.length) {
-    container.innerHTML = '<div class="empty-state"><strong>No rooms match your search.</strong><p>Try another building or capacity.</p></div>';
+    container.innerHTML = '<div class="empty-state"><strong>No rooms match your search.</strong><p>Try another room name, equipment or capacity.</p></div>';
     return;
   }
   container.innerHTML = rooms.map(room => `
@@ -202,7 +202,7 @@ async function openNextAvailableBooking() {
   if (!state.rooms.length) {
     state.rooms = (await api("/api/rooms")).rooms;
   }
-  const libraryRooms = state.rooms.filter(room => room.building === "Pao Yue-kong Library");
+  const libraryRooms = state.rooms.filter(room => room.name.startsWith("PQ"));
   let nextAvailable = null;
   for (const room of libraryRooms) {
     const data = await api(`/api/rooms/${room.id}/availability?date=${encodeURIComponent(date)}`);
@@ -490,8 +490,6 @@ async function openRoomDialog(roomId) {
       const room = data.rooms.find(item => item.id === roomId);
       if (!room) throw new Error("Room not found.");
       document.getElementById("room-name").value = room.name;
-      document.getElementById("room-building").value = room.building;
-      document.getElementById("room-floor").value = room.floor;
       document.getElementById("room-capacity").value = room.capacity;
       document.getElementById("room-equipment").value = room.equipment;
       document.getElementById("room-description").value = room.description;
@@ -510,8 +508,6 @@ document.getElementById("room-form").addEventListener("submit", async event => {
   const roomId = document.getElementById("room-edit-id").value;
   const payload = {
     name: document.getElementById("room-name").value,
-    building: document.getElementById("room-building").value,
-    floor: document.getElementById("room-floor").value,
     capacity: Number(document.getElementById("room-capacity").value),
     equipment: document.getElementById("room-equipment").value,
     description: document.getElementById("room-description").value

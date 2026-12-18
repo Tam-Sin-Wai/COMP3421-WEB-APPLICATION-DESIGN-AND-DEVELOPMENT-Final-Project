@@ -44,7 +44,7 @@ Do not commit `.env`.
 
 - Student and administrator sign-in
 - Account registration
-- Search rooms by name, building, equipment and capacity
+- Search rooms by name, equipment and capacity
 - Date and time availability
 - Create and cancel reservations
 - Server-side conflict checks
@@ -66,7 +66,7 @@ SQL schema and seed references are provided in:
 
 Local development uses SQLite by default. Configure `SUPABASE_URL` and `SUPABASE_SECRET_KEY` to use the Supabase Data API, or set `DATABASE_URL` for a direct PostgreSQL connection. Never expose a Supabase secret/service-role key to browser code or commit it to Git.
 
-The seed inventory includes representative teaching rooms from [PolyU's Learning Spaces AV/IT directory](https://www.polyu.edu.hk/learningspaces/index.php). Room codes, capacities, classroom types and listed AV equipment are based on that directory; building/floor labels are inferred from the room codes. The app's availability and booking schedule are simulated and are not connected to PolyU's official timetable or booking system.
+The seed inventory includes representative teaching rooms from [PolyU's Learning Spaces AV/IT directory](https://www.polyu.edu.hk/learningspaces/index.php). Room codes, capacities, classroom types and listed AV equipment are based on that directory. The app's availability and booking schedule are simulated and are not connected to PolyU's official timetable or booking system.
 
 ## Tests
 

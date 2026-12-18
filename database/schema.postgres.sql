@@ -10,8 +10,6 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS rooms (
   id BIGSERIAL PRIMARY KEY,
   name TEXT NOT NULL,
-  building TEXT NOT NULL,
-  floor TEXT NOT NULL,
   capacity INTEGER NOT NULL CHECK (capacity > 0),
   equipment TEXT NOT NULL DEFAULT '',
   description TEXT NOT NULL DEFAULT '',
@@ -98,7 +96,7 @@ BEGIN
   INSERT INTO public.mail_logs (user_id, reservation_id, to_email, subject, body, status)
   SELECT p_user_id, reservation_id, u.email,
     'Room booking confirmed - ' || selected_room.name,
-    selected_room.name || ', ' || selected_room.building || ', ' || p_date || ', ' ||
+    selected_room.name || ', ' || p_date || ', ' ||
       p_start_time || '-' || p_end_time || '. Purpose: ' || p_purpose,
     'queued'
   FROM public.users u

@@ -111,6 +111,8 @@ test("API login, rooms and conflict checks", async t => {
   assert.equal(rooms.rooms.filter(room => room.name === "TU201").length, 1);
   assert.equal(rooms.rooms.find(room => room.name === "TU201").capacity, 204);
   assert.match(rooms.rooms.find(room => room.name === "AG206").next_bookable.start_time, /^\d{2}:\d{2}$/);
+  assert.equal("building" in rooms.rooms.find(room => room.name === "AG206"), false);
+  assert.equal("floor" in rooms.rooms.find(room => room.name === "AG206"), false);
 
   const tomorrow = new Date();
   tomorrow.setDate(tomorrow.getDate() + 1);
@@ -182,8 +184,6 @@ test("API login, rooms and conflict checks", async t => {
     },
     body: JSON.stringify({
       name: "TEST101",
-      building: "Test Building",
-      floor: "1/F",
       capacity: 4
     })
   });
@@ -212,6 +212,10 @@ test("existing databases receive real PolyU rooms without duplicate codes", asyn
   removeTestDatabase(roomUpgradeTestDb);
   const legacyDb = new Database(roomUpgradeTestDb);
   legacyDb.exec(fs.readFileSync(path.join(process.cwd(), "database", "schema.sql"), "utf8"));
+  legacyDb.exec(`
+    ALTER TABLE rooms ADD COLUMN building TEXT NOT NULL DEFAULT '';
+    ALTER TABLE rooms ADD COLUMN floor TEXT NOT NULL DEFAULT '';
+  `);
   legacyDb.prepare(
     "INSERT INTO users (name,email,password_hash,role) VALUES (?,?,?,?)"
   ).run("Existing Student", "existing@polyu.edu.hk", "legacy-hash", "student");
@@ -235,6 +239,8 @@ test("existing databases receive real PolyU rooms without duplicate codes", asyn
   assert.ok(rooms.some(room => room.name === "Z209" && room.capacity === 493));
   assert.equal(rooms.filter(room => room.name === "TU201").length, 1);
   assert.equal(rooms.find(room => room.name === "TU201").capacity, 204);
+  assert.equal("building" in rooms.find(room => room.name === "TU201"), false);
+  assert.equal("floor" in rooms.find(room => room.name === "TU201"), false);
 });
 
 test("login sessions survive a restart and logout revokes them", async t => {

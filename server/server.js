@@ -276,12 +276,12 @@ app.get("/api/rooms", asyncRoute(async (req, res) => {
   const capacity = Number.parseInt(req.query.capacity, 10);
   if (db.isSupabase) {
     let rooms = await supabaseQuery(
-      supabase.from("rooms").select("*").eq("active", 1).order("building").order("name")
+      supabase.from("rooms").select("*").eq("active", 1).order("name")
     );
     if (search) {
       const needle = search.toLocaleLowerCase();
       rooms = rooms.filter(room =>
-        [room.name, room.building, room.equipment].some(value =>
+        [room.name, room.equipment].some(value =>
           String(value).toLocaleLowerCase().includes(needle)
         )
       );
@@ -294,14 +294,14 @@ app.get("/api/rooms", asyncRoute(async (req, res) => {
   let sql = "SELECT * FROM rooms WHERE active=1";
   const params = [];
   if (search) {
-    sql += " AND (LOWER(name) LIKE LOWER(?) OR LOWER(building) LIKE LOWER(?) OR LOWER(equipment) LIKE LOWER(?))";
-    params.push(`%${search}%`, `%${search}%`, `%${search}%`);
+    sql += " AND (LOWER(name) LIKE LOWER(?) OR LOWER(equipment) LIKE LOWER(?))";
+    params.push(`%${search}%`, `%${search}%`);
   }
   if (Number.isInteger(capacity) && capacity > 0) {
     sql += " AND capacity >= ?";
     params.push(capacity);
   }
-  sql += " ORDER BY building,name";
+  sql += " ORDER BY name";
   const rooms = await db.all(sql, params);
   res.json({ rooms: await addNextBookableSlots(rooms) });
 }));
@@ -429,7 +429,7 @@ app.post("/api/reservations", requireAuth, asyncRoute(async (req, res) => {
         RETURNING id
       `, [req.user.id, roomId, date, startTime, endTime, purpose, attendees]);
       const subject = `Room booking confirmed - ${room.name}`;
-      const body = `${room.name}, ${room.building}, ${date}, ${startTime}-${endTime}. Purpose: ${purpose}`;
+      const body = `${room.name}, ${date}, ${startTime}-${endTime}. Purpose: ${purpose}`;
       await tx.run(
         "INSERT INTO mail_logs (user_id,reservation_id,to_email,subject,body,status) VALUES (?,?,?,?,?,?)",
         [req.user.id, inserted.id, req.user.email, subject, body, "queued"]
@@ -443,12 +443,12 @@ app.post("/api/reservations", requireAuth, asyncRoute(async (req, res) => {
   const reservation = db.isSupabase
     ? await supabaseQuery(
       supabase.from("reservations")
-        .select("*,room:rooms(name,building)")
+        .select("*,room:rooms(name)")
         .eq("id", reservationId)
         .single()
-    ).then(row => ({ ...row, room_name: row.room.name, building: row.room.building }))
+    ).then(row => ({ ...row, room_name: row.room.name }))
     : await db.get(`
-      SELECT r.*, rm.name AS room_name, rm.building
+      SELECT r.*, rm.name AS room_name
       FROM reservations r JOIN rooms rm ON rm.id=r.room_id
       WHERE r.id=?`, [reservationId]);
   res.status(201).json({ reservation, message: "Room booked successfully." });
@@ -457,21 +457,19 @@ app.post("/api/reservations", requireAuth, asyncRoute(async (req, res) => {
 app.get("/api/reservations", requireAuth, asyncRoute(async (req, res) => {
   if (db.isSupabase) {
     let query = supabase.from("reservations")
-      .select("*,room:rooms(name,building,floor)")
+      .select("*,room:rooms(name)")
       .order("date", { ascending: false })
       .order("start_time", { ascending: false });
     if (req.user.role !== "admin") query = query.eq("user_id", req.user.id);
     const rows = await supabaseQuery(query);
     const reservations = rows.map(row => ({
       ...row,
-      room_name: row.room.name,
-      building: row.room.building,
-      floor: row.room.floor
+      room_name: row.room.name
     }));
     return res.json({ reservations });
   }
   let sql = `
-    SELECT r.*, rm.name AS room_name, rm.building, rm.floor
+    SELECT r.*, rm.name AS room_name
     FROM reservations r JOIN rooms rm ON rm.id=r.room_id`;
   const params = [];
   if (req.user.role !== "admin") {
@@ -586,25 +584,21 @@ app.get("/api/admin/stats", requireAuth, requireAdmin, asyncRoute(async (req, re
 
 app.get("/api/admin/rooms", requireAuth, requireAdmin, asyncRoute(async (req, res) => {
   if (db.isSupabase) {
-    const rooms = await supabaseQuery(supabase.from("rooms").select("*").order("building").order("name"));
+    const rooms = await supabaseQuery(supabase.from("rooms").select("*").order("name"));
     return res.json({ rooms });
   }
-  res.json({ rooms: await db.all("SELECT * FROM rooms ORDER BY building,name") });
+  res.json({ rooms: await db.all("SELECT * FROM rooms ORDER BY name") });
 }));
 
 app.post("/api/admin/rooms", requireAuth, requireAdmin, asyncRoute(async (req, res) => {
   const body = req.body;
   const name = String(body.name || "").trim();
-  const building = String(body.building || "").trim();
-  const floor = String(body.floor || "").trim();
   const capacity = Number(body.capacity);
-  if (!name || !building || !floor || !Number.isInteger(capacity) || capacity < 1) {
-    return res.status(400).json({ error: "Name, building, floor and a valid capacity are required." });
+  if (!name || !Number.isInteger(capacity) || capacity < 1) {
+    return res.status(400).json({ error: "Name and a valid capacity are required." });
   }
   const values = {
     name,
-    building,
-    floor,
     capacity,
     equipment: String(body.equipment || "").trim(),
     description: String(body.description || "").trim(),
@@ -615,9 +609,9 @@ app.post("/api/admin/rooms", requireAuth, requireAdmin, asyncRoute(async (req, r
     return res.status(201).json({ room });
   }
   const inserted = await db.get(`
-    INSERT INTO rooms (name,building,floor,capacity,equipment,description,active)
-    VALUES (?,?,?,?,?,?,1) RETURNING id`,
-  [name, building, floor, capacity, values.equipment, values.description]);
+    INSERT INTO rooms (name,capacity,equipment,description,active)
+    VALUES (?,?,?,?,1) RETURNING id`,
+  [name, capacity, values.equipment, values.description]);
   res.status(201).json({ room: await db.get("SELECT * FROM rooms WHERE id=?", [inserted.id]) });
 }));
 
@@ -628,14 +622,12 @@ app.patch("/api/admin/rooms/:id", requireAuth, requireAdmin, asyncRoute(async (r
   if (!room) return res.status(404).json({ error: "Room not found." });
   const values = {
     name: String(req.body.name ?? room.name).trim(),
-    building: String(req.body.building ?? room.building).trim(),
-    floor: String(req.body.floor ?? room.floor).trim(),
     capacity: Number(req.body.capacity ?? room.capacity),
     equipment: String(req.body.equipment ?? room.equipment).trim(),
     description: String(req.body.description ?? room.description).trim(),
     active: req.body.active === undefined ? room.active : (req.body.active ? 1 : 0)
   };
-  if (!values.name || !values.building || !values.floor || !Number.isInteger(values.capacity) || values.capacity < 1) {
+  if (!values.name || !Number.isInteger(values.capacity) || values.capacity < 1) {
     return res.status(400).json({ error: "Invalid room details." });
   }
   if (db.isSupabase) {
@@ -643,8 +635,8 @@ app.patch("/api/admin/rooms/:id", requireAuth, requireAdmin, asyncRoute(async (r
     return res.json({ room: updated });
   }
   await db.run(`
-    UPDATE rooms SET name=?,building=?,floor=?,capacity=?,equipment=?,description=?,active=? WHERE id=?`,
-  [values.name, values.building, values.floor, values.capacity, values.equipment, values.description, values.active, room.id]);
+    UPDATE rooms SET name=?,capacity=?,equipment=?,description=?,active=? WHERE id=?`,
+  [values.name, values.capacity, values.equipment, values.description, values.active, room.id]);
   res.json({ room: await db.get("SELECT * FROM rooms WHERE id=?", [room.id]) });
 }));
 

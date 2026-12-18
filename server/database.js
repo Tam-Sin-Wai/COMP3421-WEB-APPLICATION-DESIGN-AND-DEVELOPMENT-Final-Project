@@ -157,8 +157,6 @@ async function initializeDatabase() {
     CREATE TABLE IF NOT EXISTS rooms (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
-      building TEXT NOT NULL,
-      floor TEXT NOT NULL,
       capacity INTEGER NOT NULL CHECK (capacity > 0),
       equipment TEXT NOT NULL DEFAULT '',
       description TEXT NOT NULL DEFAULT '',
@@ -204,6 +202,11 @@ async function initializeDatabase() {
     CREATE INDEX IF NOT EXISTS idx_reservations_room_date
       ON reservations(room_id, date, start_time, end_time);
   `);
+
+  const roomColumns = new Set(sqlite.pragma("table_info(rooms)").map(column => column.name));
+  for (const column of ["building", "floor"]) {
+    if (roomColumns.has(column)) sqlite.exec(`ALTER TABLE rooms DROP COLUMN ${column}`);
+  }
 }
 
 module.exports = { db, initializeDatabase, supabase };
