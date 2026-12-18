@@ -2,7 +2,14 @@ const express = require("express");
 const crypto = require("crypto");
 const path = require("path");
 const { db, initializeDatabase, supabase } = require("./database");
-const { findNextBookableSlots, getHongKongDateTime, isBookableStartInFuture } = require("./availability");
+const {
+  CLOSING_MINUTE,
+  OPENING_MINUTE,
+  SLOT_MINUTES,
+  findNextBookableSlots,
+  getHongKongDateTime,
+  isBookableStartInFuture
+} = require("./availability");
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -325,7 +332,7 @@ app.get("/api/rooms/:id/availability", asyncRoute(async (req, res) => {
         .order("start_time")
     );
     const slots = [];
-    for (let minutes = 9 * 60; minutes <= 21 * 60 - 60; minutes += 60) {
+    for (let minutes = OPENING_MINUTE; minutes + SLOT_MINUTES <= CLOSING_MINUTE; minutes += SLOT_MINUTES) {
       const start = `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
       const endMinutes = minutes + 60;
       const end = `${String(Math.floor(endMinutes / 60)).padStart(2, "0")}:${String(endMinutes % 60).padStart(2, "0")}`;
@@ -346,7 +353,7 @@ app.get("/api/rooms/:id/availability", asyncRoute(async (req, res) => {
   );
   const slots = [];
   const now = new Date();
-  for (let minutes = 9 * 60; minutes <= 21 * 60 - 60; minutes += 60) {
+  for (let minutes = OPENING_MINUTE; minutes + SLOT_MINUTES <= CLOSING_MINUTE; minutes += SLOT_MINUTES) {
     const start = `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
     const endMinutes = minutes + 60;
     const end = `${String(Math.floor(endMinutes / 60)).padStart(2, "0")}:${String(endMinutes % 60).padStart(2, "0")}`;
@@ -376,8 +383,8 @@ app.post("/api/reservations", requireAuth, asyncRoute(async (req, res) => {
   if (startMinutes === null || endMinutes === null || endMinutes <= startMinutes) {
     return res.status(400).json({ error: "Choose a valid start and end time." });
   }
-  if (startMinutes < 540 || endMinutes > 1260) {
-    return res.status(400).json({ error: "Bookings are available from 09:00 to 21:00." });
+  if (startMinutes < OPENING_MINUTE || endMinutes > CLOSING_MINUTE) {
+    return res.status(400).json({ error: "Bookings are available from 08:30 to 22:30." });
   }
   if (date === today && !isBookableStartInFuture(date, startTime, now)) {
     return res.status(400).json({ error: "Choose a start time that has not passed." });

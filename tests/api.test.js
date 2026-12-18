@@ -23,17 +23,17 @@ test("PostgreSQL placeholders are translated to numbered parameters", () => {
 test("next bookable slots use Hong Kong time and skip occupied hours", () => {
   const rooms = [{ id: 1 }, { id: 2 }, { id: 3 }];
   const reservations = [
-    { room_id: 1, date: "2026-12-18", start_time: "11:00", end_time: "12:00" },
-    { room_id: 1, date: "2026-12-18", start_time: "12:00", end_time: "13:00" },
-    { room_id: 3, date: "2026-12-18", start_time: "09:00", end_time: "21:00" }
+    { room_id: 1, date: "2026-12-18", start_time: "11:30", end_time: "12:30" },
+    { room_id: 1, date: "2026-12-18", start_time: "12:30", end_time: "13:30" },
+    { room_id: 3, date: "2026-12-18", start_time: "08:30", end_time: "22:30" }
   ];
   const now = new Date("2026-12-18T02:30:45.000Z");
   const next = findNextBookableSlots(rooms, reservations, now);
 
   assert.deepEqual(next.map(room => room.next_bookable), [
-    { date: "2026-12-18", start_time: "13:00", end_time: "14:00" },
-    { date: "2026-12-18", start_time: "11:00", end_time: "12:00" },
-    { date: "2026-12-19", start_time: "09:00", end_time: "10:00" }
+    { date: "2026-12-18", start_time: "13:30", end_time: "14:30" },
+    { date: "2026-12-18", start_time: "11:30", end_time: "12:30" },
+    { date: "2026-12-19", start_time: "08:30", end_time: "09:30" }
   ]);
   assert.equal(isBookableStartInFuture("2026-12-18", "10:00", now), false);
   assert.equal(isBookableStartInFuture("2026-12-18", "11:00", now), true);
@@ -117,14 +117,37 @@ test("API login, rooms and conflict checks", async t => {
   const tomorrow = new Date();
   tomorrow.setDate(tomorrow.getDate() + 1);
   const date = tomorrow.toISOString().slice(0, 10);
+  const roomId = rooms.rooms.find(room => room.name === "PQ301").id;
+  const availabilityResponse = await fetch(
+    `${baseUrl}/api/rooms/${roomId}/availability?date=${encodeURIComponent(date)}`
+  );
+  const availability = await availabilityResponse.json();
+  assert.equal(availability.slots[0].start, "08:30");
+  assert.equal(availability.slots[availability.slots.length - 1].end, "22:30");
+
   const booking = {
-    roomId: 1,
+    roomId,
     date,
     startTime: "12:30",
     endTime: "13:30",
     purpose: "Automated test booking",
     attendees: 2
   };
+  for (const outsideHours of [
+    { startTime: "08:00", endTime: "09:00" },
+    { startTime: "22:00", endTime: "23:00" }
+  ]) {
+    const invalidBooking = await fetch(`${baseUrl}/api/reservations`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${login.token}`
+      },
+      body: JSON.stringify({ ...booking, ...outsideHours })
+    });
+    assert.equal(invalidBooking.status, 400);
+  }
+
   const first = await fetch(`${baseUrl}/api/reservations`, {
     method: "POST",
     headers: {

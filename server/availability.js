@@ -1,5 +1,5 @@
-const OPENING_MINUTE = 9 * 60;
-const CLOSING_MINUTE = 21 * 60;
+const OPENING_MINUTE = 8 * 60 + 30;
+const CLOSING_MINUTE = 22 * 60 + 30;
 const SLOT_MINUTES = 60;
 
 function getHongKongDateTime(now = new Date()) {
@@ -46,7 +46,10 @@ function findNextBookableSlots(rooms, reservations, now = new Date()) {
   let candidateDate = current.date;
   let candidateStart = Math.max(
     OPENING_MINUTE,
-    Math.ceil((current.minuteOfDay + current.second / 60) / SLOT_MINUTES) * SLOT_MINUTES
+    OPENING_MINUTE +
+      Math.max(0, Math.ceil(
+        (current.minuteOfDay + current.second / 60 - OPENING_MINUTE) / SLOT_MINUTES
+      )) * SLOT_MINUTES
   );
   if (candidateStart + SLOT_MINUTES > CLOSING_MINUTE) {
     candidateDate = addDays(candidateDate, 1);
@@ -103,4 +106,11 @@ function findNextBookableSlots(rooms, reservations, now = new Date()) {
   });
 }
 
-module.exports = { findNextBookableSlots, getHongKongDateTime, isBookableStartInFuture };
+module.exports = {
+  CLOSING_MINUTE,
+  OPENING_MINUTE,
+  SLOT_MINUTES,
+  findNextBookableSlots,
+  getHongKongDateTime,
+  isBookableStartInFuture
+};

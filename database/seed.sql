@@ -2,7 +2,7 @@
 -- AV/IT details for the teaching rooms are based on PolyU's public learning-spaces directory.
 -- Booking availability in this application is simulated and is not the University's live timetable.
 
-INSERT OR IGNORE INTO rooms (name, capacity, equipment, description)
+INSERT INTO rooms (name, capacity, equipment, description)
 VALUES
   -- Existing Rooms (Updated to 4-column format)
   ('PQ301', 8, 'Projector, Whiteboard', 'Quiet group study room'),

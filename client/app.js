@@ -55,7 +55,7 @@ function isTodayFullyBooked(nextBookable) {
     second: "2-digit",
     hourCycle: "h23"
   }).formatToParts(new Date()).map(part => [part.type, part.value]));
-  return `${parts.hour}:${parts.minute}:${parts.second}` <= "20:00:00";
+  return `${parts.hour}:${parts.minute}:${parts.second}` <= "21:30:00";
 }
 
 function hongKongTimeString(date = new Date()) {
