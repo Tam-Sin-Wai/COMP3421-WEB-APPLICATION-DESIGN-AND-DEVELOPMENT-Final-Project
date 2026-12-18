@@ -3,12 +3,14 @@ const assert = require("node:assert/strict");
 const { spawn } = require("child_process");
 const fs = require("fs");
 const http = require("http");
+const net = require("net");
 const path = require("path");
 const Database = require("better-sqlite3");
 const { findNextBookableSlots, isBookableStartInFuture } = require("../server/availability");
 const { postgresSql } = require("../server/sql");
 
 const testDb = path.join(process.cwd(), "database", "test.db");
+const emailConfigTestDb = path.join(process.cwd(), "database", "email-config-test.db");
 const sessionTestDb = path.join(process.cwd(), "database", "session-test.db");
 const roomUpgradeTestDb = path.join(process.cwd(), "database", "room-upgrade-test.db");
 const baseUrl = "http://127.0.0.1:3011";
@@ -37,6 +39,9 @@ test("next bookable slots use Hong Kong time and skip occupied hours", () => {
   ]);
   assert.equal(isBookableStartInFuture("2026-12-18", "10:00", now), false);
   assert.equal(isBookableStartInFuture("2026-12-18", "11:00", now), true);
+
+  const afterLastStart = findNextBookableSlots(rooms, reservations, new Date("2026-12-18T13:31:00.000Z"));
+  assert.ok(afterLastStart.every(room => room.next_bookable.date === "2026-12-19"));
 });
 
 async function waitForServer(url) {
@@ -63,6 +68,12 @@ function startTestServer(port, dbPath, extraEnv = {}) {
       SUPABASE_SECRET_KEY: "",
       SUPABASE_SERVICE_ROLE_KEY: "",
       NEXT_PUBLIC_SUPABASE_URL: "",
+      SMTP_HOST: "",
+      SMTP_PORT: "",
+      SMTP_USER: "",
+      SMTP_PASSWORD: "",
+      SMTP_FROM: "",
+      SMTP_SECURE: "",
       ...extraEnv
     },
     stdio: "ignore"
@@ -77,6 +88,57 @@ function stopTestServer(child) {
   });
 }
 
+function startSmtpTestServer() {
+  const messages = [];
+  const server = net.createServer(socket => {
+    socket.write("220 localhost ESMTP\r\n");
+    let pending = "";
+    let dataLines = [];
+    let readingMessage = false;
+
+    socket.on("data", chunk => {
+      pending += chunk.toString();
+      let lineEnd;
+      while ((lineEnd = pending.indexOf("\n")) !== -1) {
+        const line = pending.slice(0, lineEnd).replace(/\r$/, "");
+        pending = pending.slice(lineEnd + 1);
+        if (readingMessage) {
+          if (line === ".") {
+            readingMessage = false;
+            messages.push(dataLines.join("\n"));
+            dataLines = [];
+            socket.write("250 2.0.0 Message accepted\r\n");
+          } else {
+            dataLines.push(line.startsWith("..") ? line.slice(1) : line);
+          }
+        } else if (/^(EHLO|HELO)\b/i.test(line)) {
+          socket.write("250-localhost\r\n250 SIZE 10000000\r\n");
+        } else if (/^(MAIL FROM:|RCPT TO:)/i.test(line)) {
+          socket.write("250 2.1.0 OK\r\n");
+        } else if (line.toUpperCase() === "DATA") {
+          readingMessage = true;
+          socket.write("354 End data with <CR><LF>.<CR><LF>\r\n");
+        } else if (line.toUpperCase() === "QUIT") {
+          socket.write("221 2.0.0 Bye\r\n");
+          socket.end();
+        } else {
+          socket.write("250 2.0.0 OK\r\n");
+        }
+      }
+    });
+  });
+
+  return new Promise(resolve => {
+    server.listen(0, "127.0.0.1", () => resolve({
+      messages,
+      port: server.address().port,
+      close: () => new Promise((closeResolve, closeReject) => {
+        server.close(error => error ? closeReject(error) : closeResolve());
+      })
+    }));
+  });
+}
+
 function removeTestDatabase(dbPath) {
   for (const suffix of ["", "-shm", "-wal"]) {
     fs.rmSync(`${dbPath}${suffix}`, { force: true });
@@ -86,13 +148,32 @@ function removeTestDatabase(dbPath) {
 test("API login, rooms and conflict checks", async t => {
   removeTestDatabase(testDb);
 
-  const child = startTestServer(3011, "./database/test.db");
+  const smtp = await startSmtpTestServer();
+  const child = startTestServer(3011, "./database/test.db", {
+    SMTP_HOST: "127.0.0.1",
+    SMTP_PORT: String(smtp.port),
+    SMTP_FROM: "room-booking@example.test",
+    SMTP_SECURE: "false"
+  });
   t.after(async () => {
     await stopTestServer(child);
+    await smtp.close();
     removeTestDatabase(testDb);
   });
 
   await waitForServer(baseUrl);
+
+  const registerResponse = await fetch(`${baseUrl}/api/auth/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: "New Student",
+      email: "New.Student@example.test",
+      password: "student123"
+    })
+  });
+  assert.equal(registerResponse.status, 201);
+  assert.equal((await registerResponse.json()).user.email, "new.student@example.test");
 
   const loginResponse = await fetch(`${baseUrl}/api/auth/login`, {
     method: "POST",
@@ -159,6 +240,16 @@ test("API login, rooms and conflict checks", async t => {
 
   const firstBody = await first.json();
   assert.equal(first.status, 201, firstBody.error);
+  assert.equal(firstBody.email.sent, true);
+  assert.match(smtp.messages[0], /To: student@connect\.polyu\.hk/i);
+  assert.match(smtp.messages[0], /Subject: Room booking confirmation/i);
+  assert.match(smtp.messages[0], /Room: PQ301/);
+  const mailDatabase = new Database(testDb);
+  const mailLog = mailDatabase.prepare(
+    "SELECT to_email,status FROM mail_logs WHERE reservation_id=?"
+  ).get(firstBody.reservation.id);
+  mailDatabase.close();
+  assert.deepEqual(mailLog, { to_email: "student@connect.polyu.hk", status: "sent" });
 
   const unavailableSearch = await fetch(
     `${baseUrl}/api/rooms?date=${date}&startTime=12%3A30&endTime=13%3A30`
@@ -298,6 +389,55 @@ test("existing databases receive real PolyU rooms without duplicate codes", asyn
   assert.equal(rooms.find(room => room.name === "TU201").capacity, 204);
   assert.equal("building" in rooms.find(room => room.name === "TU201"), false);
   assert.equal("floor" in rooms.find(room => room.name === "TU201"), false);
+});
+
+test("booking succeeds and reports when SMTP is not configured", async t => {
+  removeTestDatabase(emailConfigTestDb);
+  const url = "http://127.0.0.1:3015";
+  const child = startTestServer(3015, "./database/email-config-test.db");
+  t.after(async () => {
+    await stopTestServer(child);
+    removeTestDatabase(emailConfigTestDb);
+  });
+  await waitForServer(url);
+
+  const loginResponse = await fetch(`${url}/api/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: "student@connect.polyu.hk", password: "student123" })
+  });
+  const { token } = await loginResponse.json();
+  const roomsResponse = await fetch(`${url}/api/rooms`);
+  const rooms = (await roomsResponse.json()).rooms;
+  const room = rooms.find(item => item.name === "AG206");
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const bookingResponse = await fetch(`${url}/api/reservations`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`
+    },
+    body: JSON.stringify({
+      roomId: room.id,
+      date: tomorrow.toISOString().slice(0, 10),
+      startTime: "08:30",
+      endTime: "09:30",
+      purpose: "SMTP configuration test",
+      attendees: 1
+    })
+  });
+  assert.equal(bookingResponse.status, 201);
+  const booking = await bookingResponse.json();
+  assert.equal(booking.email.sent, false);
+  assert.match(booking.email.message, /SMTP settings/);
+
+  const mailDatabase = new Database(emailConfigTestDb);
+  const mailLog = mailDatabase.prepare(
+    "SELECT status FROM mail_logs WHERE reservation_id=?"
+  ).get(booking.reservation.id);
+  mailDatabase.close();
+  assert.deepEqual(mailLog, { status: "failed" });
 });
 
 test("login sessions survive a restart and logout revokes them", async t => {

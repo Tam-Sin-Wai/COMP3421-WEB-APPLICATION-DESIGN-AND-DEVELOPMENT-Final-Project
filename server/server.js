@@ -2,6 +2,7 @@ const express = require("express");
 const crypto = require("crypto");
 const path = require("path");
 const { db, initializeDatabase, supabase } = require("./database");
+const { sendBookingConfirmation } = require("./email");
 const {
   CLOSING_MINUTE,
   OPENING_MINUTE,
@@ -217,6 +218,16 @@ async function getReservation(id) {
 
 function isUniqueViolation(error) {
   return error.code === "23505" || error.code === "SQLITE_CONSTRAINT_UNIQUE";
+}
+
+async function setBookingEmailStatus(reservationId, status) {
+  if (db.isSupabase) {
+    await supabaseQuery(
+      supabase.from("mail_logs").update({ status }).eq("reservation_id", reservationId)
+    );
+    return;
+  }
+  await db.run("UPDATE mail_logs SET status=? WHERE reservation_id=?", [status, reservationId]);
 }
 
 app.post("/api/auth/register", asyncRoute(async (req, res) => {
@@ -509,7 +520,38 @@ app.post("/api/reservations", requireAuth, asyncRoute(async (req, res) => {
       SELECT r.*, rm.name AS room_name
       FROM reservations r JOIN rooms rm ON rm.id=r.room_id
       WHERE r.id=?`, [reservationId]);
-  res.status(201).json({ reservation, message: "Room booked successfully." });
+  let email = {
+    sent: false,
+    message: "Booking confirmed, but the confirmation email could not be sent."
+  };
+  try {
+    await sendBookingConfirmation({
+      to: req.user.email,
+      name: req.user.name,
+      roomName: reservation.room_name,
+      date: reservation.date,
+      startTime: reservation.start_time,
+      endTime: reservation.end_time,
+      attendees: reservation.attendees,
+      purpose: reservation.purpose
+    });
+    email = {
+      sent: true,
+      message: `Confirmation email sent to ${req.user.email}.`
+    };
+  } catch (error) {
+    console.error("Booking confirmation email delivery failed:", error.code || "SMTP_ERROR");
+    if (error.code === "SMTP_NOT_CONFIGURED") {
+      email.message = "Booking confirmed, but email delivery is not configured. Check SMTP settings.";
+    }
+  }
+  try {
+    await setBookingEmailStatus(reservationId, email.sent ? "sent" : "failed");
+  } catch (error) {
+    console.error("Could not update booking email status:", error);
+    email.message += " The email delivery status could not be recorded.";
+  }
+  res.status(201).json({ reservation, message: "Room booked successfully.", email });
 }));
 
 app.get("/api/reservations", requireAuth, asyncRoute(async (req, res) => {

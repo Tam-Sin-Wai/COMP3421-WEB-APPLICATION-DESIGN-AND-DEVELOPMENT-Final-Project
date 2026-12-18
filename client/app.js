@@ -46,6 +46,24 @@ function hongKongDateString(date = new Date()) {
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
+function getMinimumBookableDate(rooms) {
+  const today = hongKongDateString();
+  const hasAvailabilityToday = rooms.some(room =>
+    room.next_bookable && room.next_bookable.date === today
+  );
+  if (hasAvailabilityToday) return today;
+  const tomorrow = new Date(`${today}T00:00:00.000Z`);
+  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+  return tomorrow.toISOString().slice(0, 10);
+}
+
+function updateDatePickerMinimum(rooms) {
+  const minimumDate = getMinimumBookableDate(rooms);
+  document.getElementById("availability-date").min = minimumDate;
+  document.getElementById("booking-date").min = minimumDate;
+  return minimumDate;
+}
+
 function isTodayFullyBooked(nextBookable) {
   if (!nextBookable || nextBookable.date <= hongKongDateString()) return false;
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", {
@@ -184,6 +202,7 @@ async function loadFeatured() {
   try {
     const data = await api("/api/rooms");
     state.rooms = data.rooms;
+    updateDatePickerMinimum(data.rooms);
     renderRooms(data.rooms.slice(0, 3), "featured-rooms");
     document.getElementById("stat-rooms").textContent = data.rooms.length;
   } catch (error) {
@@ -231,6 +250,9 @@ function openAuth(mode = "login") {
   document.getElementById("register-name-field").hidden = !register;
   document.getElementById("register-name").required = register;
   document.getElementById("auth-password").autocomplete = register ? "new-password" : "current-password";
+  document.querySelector(".auth-hint").textContent = register
+    ? "Use an email address where you can receive booking confirmations."
+    : "Sign in with your email address.";
   document.getElementById("auth-error").textContent = "";
 }
 
@@ -241,14 +263,24 @@ async function openBooking(roomId, bookingDate = localDateString()) {
     toast("Sign in before making a reservation.");
     return;
   }
-  const room = state.rooms.find(item => item.id === Number(roomId));
-  if (!room) return;
+  let rooms;
+  try {
+    rooms = (await api("/api/rooms")).rooms;
+  } catch (error) {
+    toast(error.message, "error");
+    return;
+  }
+  const room = rooms.find(item => item.id === Number(roomId));
+  if (!room) {
+    toast("Room not found.", "error");
+    return;
+  }
   document.getElementById("booking-room-id").value = room.id;
   document.getElementById("booking-room-title").textContent = room.name;
-  const today = new Date();
   const dateInput = document.getElementById("booking-date");
-  dateInput.min = localDateString(today);
-  dateInput.value = bookingDate < dateInput.min ? dateInput.min : bookingDate;
+  const minimumDate = updateDatePickerMinimum(rooms);
+  dateInput.min = minimumDate;
+  dateInput.value = bookingDate < minimumDate ? minimumDate : bookingDate;
   document.getElementById("booking-attendees").max = room.capacity;
   document.getElementById("booking-attendees").value = 1;
   document.getElementById("booking-purpose").value = "";
@@ -511,9 +543,10 @@ document.getElementById("booking-form").addEventListener("submit", async event =
     purpose: document.getElementById("booking-purpose").value
   };
   try {
-    await api("/api/reservations", { method: "POST", body: JSON.stringify(payload) });
+    const result = await api("/api/reservations", { method: "POST", body: JSON.stringify(payload) });
     document.getElementById("booking-dialog").close();
-    toast("Room booked successfully.");
+    const message = [result.message, result.email && result.email.message].filter(Boolean).join(" ");
+    toast(message, result.email && !result.email.sent ? "error" : "success");
     location.hash = "bookings";
   } catch (error) {
     document.getElementById("booking-error").textContent = error.message;
@@ -535,7 +568,7 @@ document.getElementById("room-search").addEventListener("keydown", event => {
   if (event.key === "Enter") document.getElementById("search-button").click();
 });
 
-document.getElementById("availability-date").min = localDateString();
+document.getElementById("availability-date").min = hongKongDateString();
 
 document.querySelectorAll(".filter-tabs button").forEach(button => {
   button.addEventListener("click", () => {

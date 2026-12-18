@@ -27,6 +27,7 @@ Copy `.env.example` to `.env` when custom local settings are needed:
 - `DB_PATH`: SQLite database path (default `./database/app.db`)
 - `SUPABASE_URL` and `SUPABASE_SECRET_KEY`: use Supabase's HTTPS Data API instead of SQLite; keep the secret key server-side
 - `DATABASE_URL`: optional direct PostgreSQL connection URI (used only when Supabase URL/key are not configured)
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`: optional SMTP settings for booking confirmation emails; port defaults to `587`, and TLS is enabled automatically for port `465`
 - `INITIAL_ADMIN_PASSWORD`: initial seeded administrator password
 - `INITIAL_STUDENT_PASSWORD`: initial seeded student password
 
@@ -43,7 +44,7 @@ Do not commit `.env`.
 ## Features
 
 - Student and administrator sign-in
-- Account registration
+- Account registration with email-format validation; inbox ownership is not verified
 - Search rooms by name, equipment, capacity and date/time availability
 - Date and time availability
 - Create and cancel reservations
@@ -52,7 +53,7 @@ Do not commit `.env`.
 - Database-backed login sessions that work across serverless instances and expire after seven days
 - Administrator room create, edit and disable flows
 - Responsive desktop and mobile interface
-- Booking confirmation records are added to the mail log; sending real email is not configured
+- Booking confirmations are emailed to the account address when SMTP is configured; delivery status is recorded in the mail log
 
 ## Database
 
@@ -103,6 +104,6 @@ Vercel Hobby is a free plan for personal, non-commercial projects. This project 
 5. Redeploy. The app checks the Supabase tables on the first API request and seeds demo records if `users` is empty. Vercel serves the files generated in `public/`; login sessions are stored in Supabase, so they work across serverless instances.
 6. Add the deployed public URL here after deployment.
 
-Never put database credentials or production passwords in GitHub or this repository. Vercel Hobby is intended for personal, non-commercial use; a course project should stay within that plan's terms. The mail log records booking confirmations but does not send actual email.
+Never put database credentials, SMTP credentials or production passwords in GitHub or this repository. Set the SMTP variables in the deployment environment to send booking confirmation emails. Without SMTP configuration, bookings still succeed and the app reports that the email was not sent. Vercel Hobby is intended for personal, non-commercial use; a course project should stay within that plan's terms.
 
 For local development, the demo passwords in the table above remain the defaults. Production seed passwords come from the environment variables and are only applied when the database is first created.
