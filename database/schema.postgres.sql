@@ -68,6 +68,12 @@ DECLARE
   selected_room rooms%ROWTYPE;
   reservation_id BIGINT;
 BEGIN
+  IF p_start_time::TIME < TIME '08:30'
+    OR p_end_time::TIME > TIME '22:30'
+    OR p_end_time::TIME <= p_start_time::TIME THEN
+    RETURN jsonb_build_object('error', 'outside_booking_hours');
+  END IF;
+
   SELECT * INTO selected_room
   FROM public.rooms
   WHERE id = p_room_id AND active = 1
@@ -120,6 +126,12 @@ SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 BEGIN
+  IF p_start_time::TIME < TIME '08:30'
+    OR p_end_time::TIME > TIME '22:30'
+    OR p_end_time::TIME <= p_start_time::TIME THEN
+    RETURN FALSE;
+  END IF;
+
   PERFORM 1 FROM public.rooms WHERE id = p_room_id FOR UPDATE;
   IF NOT FOUND OR EXISTS (
     SELECT 1 FROM public.reservations

@@ -160,6 +160,16 @@ test("API login, rooms and conflict checks", async t => {
   const firstBody = await first.json();
   assert.equal(first.status, 201, firstBody.error);
 
+  const invalidTimeUpdate = await fetch(`${baseUrl}/api/reservations/${firstBody.reservation.id}`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${login.token}`
+    },
+    body: JSON.stringify({ startTime: "22:00", endTime: "23:00" })
+  });
+  assert.equal(invalidTimeUpdate.status, 400);
+
   const conflict = await fetch(`${baseUrl}/api/reservations`, {
     method: "POST",
     headers: {

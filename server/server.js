@@ -409,7 +409,8 @@ app.post("/api/reservations", requireAuth, asyncRoute(async (req, res) => {
       const failures = {
         room_not_found: [404, "Room not found."],
         capacity_exceeded: [400, `This room holds up to ${result.capacity} people.`],
-        booking_conflict: [409, "This room is already booked for the selected time."]
+        booking_conflict: [409, "This room is already booked for the selected time."],
+        outside_booking_hours: [400, "Bookings are available from 08:30 to 22:30."]
       };
       const failure = failures[result.error];
       if (failure) return res.status(failure[0]).json({ error: failure[1] });
@@ -509,8 +510,13 @@ app.patch("/api/reservations/:id", requireAuth, asyncRoute(async (req, res) => {
     const endTime = String(req.body.endTime || reservation.end_time);
     const purpose = String(req.body.purpose || reservation.purpose).trim();
     const attendees = Number(req.body.attendees || reservation.attendees);
-    if (!validDate(date) || parseTime(startTime) === null || parseTime(endTime) === null || parseTime(endTime) <= parseTime(startTime)) {
+    const startMinutes = parseTime(startTime);
+    const endMinutes = parseTime(endTime);
+    if (!validDate(date) || startMinutes === null || endMinutes === null || endMinutes <= startMinutes) {
       return res.status(400).json({ error: "Enter valid date and time values." });
+    }
+    if (startMinutes < OPENING_MINUTE || endMinutes > CLOSING_MINUTE) {
+      return res.status(400).json({ error: "Bookings are available from 08:30 to 22:30." });
     }
     if (purpose.length < 3) return res.status(400).json({ error: "Purpose must be at least 3 characters." });
     const room = db.isSupabase
