@@ -4,7 +4,8 @@ const state = {
   rooms: [],
   reservations: [],
   pendingBookingRoomId: null,
-  statusFilter: "all",
+  statusFilter: "confirmed",
+  roomSearchRequestId: 0,
   authMode: "login"
 };
 
@@ -43,6 +44,28 @@ function hongKongDateString(date = new Date()) {
     day: "2-digit"
   }).formatToParts(date).map(part => [part.type, part.value]));
   return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+function isTodayFullyBooked(nextBookable) {
+  if (!nextBookable || nextBookable.date <= hongKongDateString()) return false;
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Hong_Kong",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23"
+  }).formatToParts(new Date()).map(part => [part.type, part.value]));
+  return `${parts.hour}:${parts.minute}:${parts.second}` <= "20:00:00";
+}
+
+function hongKongTimeString(date = new Date()) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Hong_Kong",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23"
+  }).formatToParts(date).map(part => [part.type, part.value]));
+  return `${parts.hour}:${parts.minute}`;
 }
 
 function formatNextBookable(slot) {
@@ -116,14 +139,16 @@ function updateAuthUI() {
 }
 
 async function loadRooms(query = {}) {
+  const requestId = ++state.roomSearchRequestId;
   try {
     const params = new URLSearchParams(query);
     const data = await api(`/api/rooms${params.size ? `?${params}` : ""}`);
+    if (requestId !== state.roomSearchRequestId) return;
     state.rooms = data.rooms;
     renderRooms(data.rooms, "search-results");
     if (!document.querySelector(".view.active").id.includes("search")) return;
   } catch (error) {
-    toast(error.message, "error");
+    if (requestId === state.roomSearchRequestId) toast(error.message, "error");
   }
 }
 
@@ -144,20 +169,27 @@ function renderRooms(rooms, containerId) {
     container.innerHTML = '<div class="empty-state"><strong>No rooms match your search.</strong><p>Try another room name, equipment or capacity.</p></div>';
     return;
   }
-  container.innerHTML = rooms.map(room => `
-    <article class="room-card">
-      <div class="room-image" aria-hidden="true">${escapeHtml(room.name.slice(0, 2))}</div>
-      <div class="room-content">
-        <h3>${escapeHtml(room.name)}</h3>
-        <div class="room-meta"><span>Next bookable</span><strong>${escapeHtml(formatNextBookable(room.next_bookable))}</strong></div>
-        <p class="room-equipment">${escapeHtml(room.equipment || "Standard room equipment")}</p>
-        <div class="room-footer">
-          <span class="capacity">● Up to ${room.capacity} people</span>
-          <button class="button button-outline button-small" type="button" data-book-room="${room.id}">View & book</button>
+  container.innerHTML = rooms.map(room => {
+    const fullyBookedToday = isTodayFullyBooked(room.next_bookable);
+    const nextBookable = escapeHtml(formatNextBookable(room.next_bookable));
+    return `
+      <article class="room-card">
+        <div class="room-image" aria-hidden="true">${escapeHtml(room.name.slice(0, 2))}</div>
+        <div class="room-content">
+          <h3>${escapeHtml(room.name)}</h3>
+          <div class="room-meta${fullyBookedToday ? " room-meta-full" : ""}">
+            <span>${fullyBookedToday ? '<span class="availability-alert" aria-hidden="true">!</span> Today is fully booked' : "Next bookable"}</span>
+            <strong>${fullyBookedToday ? "Next: " : ""}${nextBookable}</strong>
+          </div>
+          <p class="room-equipment">${escapeHtml(room.equipment || "Standard room equipment")}</p>
+          <div class="room-footer">
+            <span class="capacity">● Up to ${room.capacity} people</span>
+            <button class="button button-outline button-small" type="button" data-book-room="${room.id}">View & book</button>
+          </div>
         </div>
-      </div>
-    </article>
-  `).join("");
+      </article>
+    `;
+  }).join("");
 }
 
 function openAuth(mode = "login") {
@@ -253,12 +285,22 @@ async function loadBookings() {
 
 function renderBookings() {
   let reservations = [...state.reservations];
-  if (state.statusFilter !== "all") {
+  if (state.statusFilter === "confirmed") {
+    const now = new Date();
+    const today = hongKongDateString(now);
+    const currentTime = hongKongTimeString(now);
+    reservations = reservations.filter(item =>
+      item.status === "confirmed" &&
+      (item.date > today || (item.date === today && item.start_time > currentTime))
+    );
+  } else if (state.statusFilter !== "all") {
     reservations = reservations.filter(item => item.status === state.statusFilter);
   }
   const container = document.getElementById("booking-list");
   if (!reservations.length) {
-    container.innerHTML = '<div class="empty-state"><strong>No bookings found.</strong><p>Choose a room to create your first reservation.</p></div>';
+    container.innerHTML = state.statusFilter === "confirmed"
+      ? '<div class="empty-state"><strong>No upcoming bookings.</strong><p>Browse rooms to make a reservation.</p></div>'
+      : '<div class="empty-state"><strong>No bookings found.</strong><p>Choose a room to create your first reservation.</p></div>';
     return;
   }
   container.innerHTML = reservations.map(item => {
@@ -450,7 +492,15 @@ document.getElementById("booking-form").addEventListener("submit", async event =
   }
 });
 
+let roomSearchTimer;
+document.getElementById("room-search").addEventListener("input", event => {
+  clearTimeout(roomSearchTimer);
+  const search = event.currentTarget.value.trim();
+  roomSearchTimer = setTimeout(() => loadRooms(search ? { search } : {}), 200);
+});
+
 document.getElementById("search-button").addEventListener("click", () => {
+  clearTimeout(roomSearchTimer);
   const query = {};
   const search = document.getElementById("room-search").value.trim();
   const capacity = document.getElementById("capacity-filter").value;
