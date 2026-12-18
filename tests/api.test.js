@@ -237,6 +237,7 @@ test("existing databases receive real PolyU rooms without duplicate codes", asyn
   assert.equal(response.status, 200);
   const { rooms } = await response.json();
   assert.ok(rooms.some(room => room.name === "Z209" && room.capacity === 493));
+  assert.ok(rooms.some(room => room.name === "W208" && room.capacity === 78));
   assert.equal(rooms.filter(room => room.name === "TU201").length, 1);
   assert.equal(rooms.find(room => room.name === "TU201").capacity, 204);
   assert.equal("building" in rooms.find(room => room.name === "TU201"), false);
