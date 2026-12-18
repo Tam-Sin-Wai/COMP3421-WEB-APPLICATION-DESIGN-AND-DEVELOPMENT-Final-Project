@@ -75,10 +75,14 @@
           <input id="availability-date" type="date">
         </label>
         <label>Start time
-          <input id="availability-start" type="time" min="08:30" max="21:30" step="1800">
+          <select id="availability-start">
+            <option value="">Any start time</option>
+          </select>
         </label>
         <label>End time
-          <input id="availability-end" type="time" min="09:00" max="22:30" step="1800">
+          <select id="availability-end">
+            <option value="">Any end time</option>
+          </select>
         </label>
         <label>Minimum capacity
           <select id="capacity-filter">

@@ -199,6 +199,27 @@ function searchRooms() {
   }
 }
 
+function populateSearchTimeOptions() {
+  const start = 8 * 60 + 30;
+  const closing = 22 * 60 + 30;
+  const interval = 30;
+  const startSelect = document.getElementById("availability-start");
+  const endSelect = document.getElementById("availability-end");
+
+  for (let minute = start; minute <= closing - 60; minute += interval) {
+    const option = document.createElement("option");
+    option.value = `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+    option.textContent = option.value;
+    startSelect.append(option);
+  }
+  for (let minute = start + interval; minute <= closing; minute += interval) {
+    const option = document.createElement("option");
+    option.value = `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+    option.textContent = option.value;
+    endSelect.append(option);
+  }
+}
+
 async function loadFeatured() {
   try {
     const data = await api("/api/rooms");
@@ -606,6 +627,7 @@ document.getElementById("room-search").addEventListener("keydown", event => {
 });
 
 document.getElementById("availability-date").min = hongKongDateString();
+populateSearchTimeOptions();
 
 document.querySelectorAll(".filter-tabs button").forEach(button => {
   button.addEventListener("click", () => {
