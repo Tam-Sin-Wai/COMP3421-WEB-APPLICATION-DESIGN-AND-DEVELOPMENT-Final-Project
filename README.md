@@ -32,7 +32,7 @@ Copy `.env.example` to `.env` when custom local settings are needed:
 
 Do not commit `.env`.
 
-## Test accounts
+## Local test accounts (development only)
 
 | Role | Email | Password |
 |---|---|---|
