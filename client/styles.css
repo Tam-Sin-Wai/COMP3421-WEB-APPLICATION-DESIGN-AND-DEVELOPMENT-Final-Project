@@ -132,6 +132,7 @@ th { background: var(--cream); }
 .dialog-wide { width: min(620px, calc(100% - 28px)); }
 .dialog-close { position: absolute; right: 12px; top: 10px; width: 34px; height: 34px; border: 0; background: transparent; font-size: 24px; cursor: pointer; }
 .form-error { min-height: 18px; color: #a12121; font-size: 12px; margin: 0; }
+.auth-hint { color: var(--muted); font-size: 12px; margin: 0 0 4px; }
 .auth-switch { text-align: center; color: var(--muted); font-size: 12px; }
 .auth-switch button { border: 0; background: transparent; color: var(--red); font-weight: 800; cursor: pointer; }
 .demo-account { background: var(--cream); padding: 10px; font-size: 11px; line-height: 1.6; color: var(--muted); }
