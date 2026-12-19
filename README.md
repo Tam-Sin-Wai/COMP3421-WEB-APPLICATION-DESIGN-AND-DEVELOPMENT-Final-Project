@@ -2,8 +2,6 @@
 
 A full-stack room-booking application for COMP3421. Students can search teaching and study rooms, check availability, and manage reservations. Administrators can manage rooms and reservations.
 
-*The project is already deployed on Vercel and will remain available during the grading period.
-
 **Version updated:** 2026-12-19 16:10:40 (UTC+8), before commit and push.
 
 ## Prerequisites
@@ -111,8 +109,8 @@ These are local development defaults, created only when the database has no user
 Production seeding requires `INITIAL_ADMIN_PASSWORD` and `INITIAL_STUDENT_PASSWORD`; set strong, unique values in the deployment environment. The initial passwords only apply when users are first seeded.
 
 ## Deployment
-
-**Live deployment URL:** The project is deployed on Vercel; its URL has not been added to this README.
+The project is already deployed on Vercel and will remain available during the grading period.
+**Live deployment URL:** https://comp3421-web-application-design-and.vercel.app
 
 The application supports a persistent PostgreSQL database for deployment. For Supabase, run the PostgreSQL schema as described above and configure `SUPABASE_URL`, `SUPABASE_SECRET_KEY` (or `SUPABASE_SERVICE_ROLE_KEY`), `INITIAL_ADMIN_PASSWORD`, `INITIAL_STUDENT_PASSWORD`, and `NODE_ENV=production` in the hosting provider's server-side environment settings. Alternatively, configure `DATABASE_URL` for a direct PostgreSQL connection. Do not use SQLite for production; the application rejects SQLite when `NODE_ENV=production`.
 
