@@ -44,6 +44,11 @@ a { color: inherit; }
 
 .view { display: none; min-height: calc(100vh - 76px); }
 .view.active { display: block; }
+.site-footer {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 24px;
+  min-height: 58px; padding: 14px 5%; background: var(--red-dark); color: #fff; font-size: 12px;
+}
+.site-footer time { color: #f0cbd1; }
 .hero { min-height: 460px; display: grid; grid-template-columns: 1.25fr .75fr; align-items: center; gap: 40px; padding: 65px 8%; background: linear-gradient(118deg, #72101e 0%, #a62738 58%, #c95d68 100%); color: #fff; position: relative; overflow: hidden; }
 .hero::after { content: ""; position: absolute; width: 420px; height: 420px; border: 1px solid rgba(255,255,255,.12); border-radius: 50%; right: -140px; bottom: -260px; box-shadow: 0 0 0 70px rgba(255,255,255,.035), 0 0 0 140px rgba(255,255,255,.025); }
 .hero-copy { position: relative; z-index: 1; max-width: 650px; }
@@ -173,6 +178,7 @@ th { background: var(--cream); }
 
 @media (max-width: 620px) {
   .topbar { height: 68px; gap: 8px; }
+  .site-footer { justify-content: center; text-align: center; }
   .brand-mark { width: 38px; height: 38px; }
   .brand strong { font-size: 16px; }
   .brand small { display: none; }

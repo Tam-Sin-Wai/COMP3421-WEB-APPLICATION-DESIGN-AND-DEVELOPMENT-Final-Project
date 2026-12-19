@@ -2,9 +2,13 @@
 
 A full-stack room-booking application for COMP3421. Students can search teaching and study rooms, check availability, and manage reservations. Administrators can manage rooms and reservations.
 
+*The project is already deployed on Vercel and will remain available during the grading period.
+
+**Version updated:** 2026-12-19 16:10:40 (UTC+8), before commit and push.
+
 ## Prerequisites
 
-- Node.js 22.x (the version specified by `package.json`)
+- Node.js 22.x (the version is specified by `package.json`)
 - npm
 
 ## Install
@@ -86,7 +90,7 @@ npm run dev
 
 Stop the server with `Ctrl+C`.
 
-## Test
+## Test accounts
 
 Run the automated API and availability tests:
 
@@ -95,8 +99,6 @@ npm test
 ```
 
 The tests start isolated local servers and SQLite databases, and cover authentication, room availability, reservations and booking conflicts, email configuration, database behavior, and PostgreSQL placeholder translation.
-
-## Test accounts
 
 These are local development defaults, created only when the database has no users:
 
@@ -110,7 +112,7 @@ Production seeding requires `INITIAL_ADMIN_PASSWORD` and `INITIAL_STUDENT_PASSWO
 
 ## Deployment
 
-**Live deployment URL:** Not currently configured or published.
+**Live deployment URL:** The project is deployed on Vercel; its URL has not been added to this README.
 
 The application supports a persistent PostgreSQL database for deployment. For Supabase, run the PostgreSQL schema as described above and configure `SUPABASE_URL`, `SUPABASE_SECRET_KEY` (or `SUPABASE_SERVICE_ROLE_KEY`), `INITIAL_ADMIN_PASSWORD`, `INITIAL_STUDENT_PASSWORD`, and `NODE_ENV=production` in the hosting provider's server-side environment settings. Alternatively, configure `DATABASE_URL` for a direct PostgreSQL connection. Do not use SQLite for production; the application rejects SQLite when `NODE_ENV=production`.
 
