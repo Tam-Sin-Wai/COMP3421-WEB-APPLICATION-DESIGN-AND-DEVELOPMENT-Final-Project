@@ -1,39 +1,104 @@
 # PolyU Room Booking
 
-A responsive full-stack room booking application for COMP3421.
+A full-stack room-booking application for COMP3421. Students can search teaching and study rooms, check availability, and manage reservations. Administrators can manage rooms and reservations.
 
 ## Prerequisites
 
-- Node.js 22.x
-- npm 9 or newer
+- Node.js 22.x (the version specified by `package.json`)
+- npm
 
-## Install and run
+## Install
+
+From the project directory, install the locked dependencies:
 
 ```powershell
-npm install
+npm ci
+```
+
+For optional local configuration, copy the example environment file:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Edit `.env` as needed. It is ignored by Git; do not commit credentials or secrets.
+
+## Environment variables
+
+All settings are optional for local SQLite development unless indicated otherwise.
+
+| Variable | Purpose | Default / notes |
+|---|---|---|
+| `PORT` | HTTP port | `3000` |
+| `DB_PATH` | SQLite database file | `./database/app.db`; resolved relative to the project working directory |
+| `SUPABASE_URL` | Supabase project URL | When set with a server-side key, selects the Supabase Data API |
+| `SUPABASE_SECRET_KEY` | Server-side Supabase secret key | Required with `SUPABASE_URL`; `SUPABASE_SERVICE_ROLE_KEY` is also accepted |
+| `DATABASE_URL` | PostgreSQL connection string | Used if Supabase URL/key are not configured; Supabase configuration takes precedence |
+| `INITIAL_ADMIN_PASSWORD` | Password for the seeded administrator | Local default: `admin123`; required in production |
+| `INITIAL_STUDENT_PASSWORD` | Password shared by seeded student accounts | Local default: `student123`; required in production |
+| `SMTP_HOST` | SMTP server hostname | Unset disables email delivery |
+| `SMTP_PORT` | SMTP server port | `587` |
+| `SMTP_SECURE` | Use implicit TLS | `true` or `false`; defaults to `true` on port `465`, otherwise `false` |
+| `SMTP_USER` | SMTP username | Optional, but must be set together with `SMTP_PASSWORD` |
+| `SMTP_PASSWORD` | SMTP password | Optional, but must be set together with `SMTP_USER` |
+| `SMTP_FROM` | Sender address for booking emails | Defaults to `SMTP_USER`; required if SMTP is configured without a username |
+| `NODE_ENV` | Runtime environment | Set to `production` when deploying; production requires PostgreSQL/Supabase and both initial password variables |
+
+Keep Supabase and SMTP credentials server-side. Never place secret keys in browser code or expose them through a `NEXT_PUBLIC_` variable. The database module also accepts `NEXT_PUBLIC_SUPABASE_URL` as a URL fallback, but use `SUPABASE_URL` for server configuration.
+
+## Database setup
+
+### Local development (SQLite)
+
+SQLite is the default when no PostgreSQL or Supabase connection is configured. The server creates the database file and tables automatically. The default file is `database/app.db`; set `DB_PATH` to use another location.
+
+The server seeds the sample rooms and demo accounts when the database has no users. To seed manually:
+
+```powershell
 npm run seed
+```
+
+Seeding does not replace existing users or reservations; it adds missing sample rooms and creates demo users and bookings only when the users table is empty.
+
+### PostgreSQL
+
+Set `DATABASE_URL` to a PostgreSQL connection string. The application creates the schema on startup using [`database/schema.postgres.sql`](database/schema.postgres.sql), then adds seed data to an empty database.
+
+### Supabase
+
+Set `SUPABASE_URL` and a server-side `SUPABASE_SECRET_KEY` (or `SUPABASE_SERVICE_ROLE_KEY`). Before starting the application, run the complete [`database/schema.postgres.sql`](database/schema.postgres.sql) script in the Supabase SQL Editor. The Supabase Data API path checks the schema but does not create it. The application seeds an empty database on startup.
+
+The SQL and seed files are [`database/schema.sql`](database/schema.sql), [`database/schema.postgres.sql`](database/schema.postgres.sql), and [`database/seed.sql`](database/seed.sql). `database/seed.sql` contains rooms; use `npm run seed` to create password hashes and demo users.
+
+## Run
+
+Start the application:
+
+```powershell
 npm start
 ```
 
-Open `http://localhost:3000`.
+Open [http://localhost:3000](http://localhost:3000). If you changed `PORT`, use that port instead. For auto-restart during development:
 
-To stop the server, press `Ctrl+C`.
+```powershell
+npm run dev
+```
 
-## Environment
+Stop the server with `Ctrl+C`.
 
-Copy `.env.example` to `.env` when custom local settings are needed:
+## Test
 
-- `PORT`: server port (default `3000`)
-- `DB_PATH`: SQLite database path (default `./database/app.db`)
-- `SUPABASE_URL` and `SUPABASE_SECRET_KEY`: use Supabase's HTTPS Data API instead of SQLite; keep the secret key server-side
-- `DATABASE_URL`: optional direct PostgreSQL connection URI (used only when Supabase URL/key are not configured)
-- `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`: optional SMTP settings for booking confirmation emails; port defaults to `587`, and TLS is enabled automatically for port `465`
-- `INITIAL_ADMIN_PASSWORD`: initial seeded administrator password
-- `INITIAL_STUDENT_PASSWORD`: initial seeded student password
+Run the automated API and availability tests:
 
-Do not commit `.env`.
+```powershell
+npm test
+```
 
-## Local test accounts (development only)
+The tests start isolated local servers and SQLite databases, and cover authentication, room availability, reservations and booking conflicts, email configuration, database behavior, and PostgreSQL placeholder translation.
+
+## Test accounts
+
+These are local development defaults, created only when the database has no users:
 
 | Role | Email | Password |
 |---|---|---|
@@ -41,70 +106,42 @@ Do not commit `.env`.
 | Student | `alex.chan@polyu.edu.hk` | `student123` |
 | Administrator | `admin@polyu.edu.hk` | `admin123` |
 
+Production seeding requires `INITIAL_ADMIN_PASSWORD` and `INITIAL_STUDENT_PASSWORD`; set strong, unique values in the deployment environment. The initial passwords only apply when users are first seeded.
+
+## Deployment
+
+**Live deployment URL:** Not currently configured or published.
+
+The application supports a persistent PostgreSQL database for deployment. For Supabase, run the PostgreSQL schema as described above and configure `SUPABASE_URL`, `SUPABASE_SECRET_KEY` (or `SUPABASE_SERVICE_ROLE_KEY`), `INITIAL_ADMIN_PASSWORD`, `INITIAL_STUDENT_PASSWORD`, and `NODE_ENV=production` in the hosting provider's server-side environment settings. Alternatively, configure `DATABASE_URL` for a direct PostgreSQL connection. Do not use SQLite for production; the application rejects SQLite when `NODE_ENV=production`.
+
+For Vercel, import the repository as an Express application and configure the production environment variables above. Run the PostgreSQL schema manually if using Supabase. The `build` script copies `client/` into `public/`; this is also run automatically after dependency installation. The server serves `client/` locally and `public/` when running in a Vercel environment.
+
 ## Features
 
-- Student and administrator sign-in
-- Account registration with email-format validation; inbox ownership is not verified
-- Search rooms by name, equipment, capacity and date/time availability
-- Date and time availability
-- Create and cancel reservations
-- Server-side conflict checks
-- Persistent database records (SQLite locally; Supabase Data API or PostgreSQL in production)
-- Database-backed login sessions that work across serverless instances and expire after seven days
-- Administrator room create, edit and disable flows, plus permanent booking deletion
-- Administrator booking list searchable by room, username or email
-- Responsive desktop and mobile interface
-- Booking confirmations are emailed to the account address when SMTP is configured; delivery status is recorded in the mail log
+- Student registration and sign-in
+- Room search by room details, equipment, capacity, and date/time
+- Availability checks and reservation creation, editing, and cancellation
+- Server-side checks for booking hours, capacity, and overlapping reservations
+- Administrator tools for managing rooms and reservations, and viewing users
+- Seven-day database-backed login sessions
+- Optional SMTP booking confirmation emails
+- Responsive interface for desktop and mobile
 
-## Database
+## Known limitations
 
-The SQLite and direct PostgreSQL schemas are created automatically when the server starts. Supabase Data API connections require the SQL schema and booking RPC functions to be installed once in the Supabase SQL Editor; `npm run seed` inserts test accounts and rooms if the users table is empty.
-
-SQL schema and seed references are provided in:
-
-- `database/schema.sql`
-- `database/schema.postgres.sql`
-- `database/seed.sql`
-
-Local development uses SQLite by default. Configure `SUPABASE_URL` and `SUPABASE_SECRET_KEY` to use the Supabase Data API, or set `DATABASE_URL` for a direct PostgreSQL connection. Never expose a Supabase secret/service-role key to browser code or commit it to Git.
-
-The seed inventory includes representative teaching rooms from [PolyU's Learning Spaces AV/IT directory](https://www.polyu.edu.hk/learningspaces/index.php). Room codes, capacities, classroom types and listed AV equipment are based on that directory. The app's availability and booking schedule are simulated and are not connected to PolyU's official timetable or booking system.
-
-## Tests
-
-```powershell
-npm test
-```
-
-The automated tests start an isolated server and SQLite database, then verify login, room retrieval and double-booking rejection. Direct PostgreSQL uses the same API queries with `?` placeholders translated to numbered parameters.
+- Room availability is simulated; the app is not connected to PolyU's official timetable or room-booking system. Room inventory and AV details are based on the public [PolyU Learning Spaces directory](https://www.polyu.edu.hk/learningspaces/index.php) and may not reflect current information.
+- Registration validates email format but does not verify control of the address or require a PolyU address.
+- Booking emails are sent only when SMTP is configured. Reservations can still be created without email delivery.
+- Demo users, passwords, rooms, and sample bookings are for development/demo use. Production seed passwords must be configured securely.
+- SQLite is for local development only; production requires PostgreSQL through Supabase or `DATABASE_URL`.
 
 ## Project structure
 
 ```text
-client/       Responsive HTML, CSS and JavaScript
-public/       Generated static assets for Vercel (created by npm run build)
-server/       Express API and SQLite/PostgreSQL/Supabase adapters
-database/     SQLite and PostgreSQL schemas and seed data
-tests/        Automated API tests
+client/       Browser interface and static assets
+public/       Generated static assets used in Vercel environments
+server/       Express API, database adapters, email, and availability logic
+database/     SQLite/PostgreSQL schemas and room seed data
+scripts/      Build helper for preparing public/
+tests/        Automated API and availability tests
 ```
-
-## Deploy to Vercel with Supabase
-
-Vercel Hobby is a free plan for personal, non-commercial projects. This project uses Vercel for the Express app and static site, with Supabase PostgreSQL for persistent data. See [Vercel's Hobby plan](https://vercel.com/docs/plans/hobby) and [Express deployment guide](https://vercel.com/docs/frameworks/backend/express). Check the providers' current plan limits before relying on the deployment. If a signup or upgrade flow asks for payment details, stop there; do not enter card information.
-
-1. Create a Supabase project on its free plan and wait for the database to be ready.
-2. In Supabase, open **SQL Editor**, run the complete `database/schema.postgres.sql` script, then verify it succeeds. This creates the tables and the atomic booking functions used by the app.
-3. In Vercel, import this GitHub repository and choose the **Express** framework preset. Do not override the Build Command or Output Directory; the `postinstall` script prepares the static assets.
-4. Add these environment variables to the Vercel project for Production:
-   - `SUPABASE_URL`: the Supabase Project URL (Settings → API)
-   - `SUPABASE_SECRET_KEY`: a server-only secret API key (Settings → API Keys). `SUPABASE_SERVICE_ROLE_KEY` is also accepted as an alternative name.
-   - `INITIAL_ADMIN_PASSWORD`: a strong, unique initial administrator password
-   - `INITIAL_STUDENT_PASSWORD`: a strong, unique initial student password
-   - `NODE_ENV`: `production`
-   The publishable/anon key is not sufficient for this server-side database connection. Do not use a `NEXT_PUBLIC_` prefix for the secret.
-5. Redeploy. The app checks the Supabase tables on the first API request and seeds demo records if `users` is empty. Vercel serves the files generated in `public/`; login sessions are stored in Supabase, so they work across serverless instances.
-6. Add the deployed public URL here after deployment.
-
-Never put database credentials, SMTP credentials or production passwords in GitHub or this repository. Set the SMTP variables in the deployment environment to send booking confirmation emails. Without SMTP configuration, bookings still succeed and the app reports that the email was not sent. Vercel Hobby is intended for personal, non-commercial use; a course project should stay within that plan's terms.
-
-For local development, the demo passwords in the table above remain the defaults. Production seed passwords come from the environment variables and are only applied when the database is first created.
